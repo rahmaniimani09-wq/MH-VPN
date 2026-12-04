@@ -72,7 +72,7 @@ import java.util.concurrent.atomic.AtomicReference
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        private const val APP_VERSION = "2.0.9.4"
+        private const val APP_VERSION = "2.0.9.5"
         private const val TELEGRAM_URL = "https://t.me/mhvpn_official"
         private const val GITHUB_LATEST_API = "https://api.github.com/repos/rahmaniimani09-wq/MH-VPN/releases/latest"
         private const val GITHUB_RELEASES_URL = "https://github.com/rahmaniimani09-wq/MH-VPN/releases"
@@ -123,6 +123,7 @@ class MainActivity : AppCompatActivity() {
 
         requestNotificationPermissionIfNeeded()
         setContentView(buildRootLayout())
+        SubscriptionFeed.init(this)
 
         MhVpnService.stateListener = { mainHandler.post { refreshUiState() } }
         MhVpnService.logListener = { mainHandler.post { refreshLogBox() } }
@@ -1125,6 +1126,78 @@ class MainActivity : AppCompatActivity() {
             })
             addView(row)
         }
+        val subUrl = SubscriptionFeed.getUrl(this)
+        val subCount = SubscriptionFeed.cachedCount(this)
+        val subCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            background = roundedBg(Color.parseColor("#132A24"), 18, Color.parseColor("#10B981"), 1)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+
+            addView(TextView(this@MainActivity).apply {
+                text = "🎯 سابسکریپشن شخصی"
+                textSize = 15f
+                setTextColor(Color.WHITE)
+                typeface = Typeface.DEFAULT_BOLD
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = when {
+                    subUrl.isBlank() -> "لینک سابسکریپشن خودت را اضافه کن؛ سرورهای آن اول از همه برای اتصال امتحان می‌شوند"
+                    subCount > 0 -> "🟢 ${subCount} سرور از سابسکریپشن • اولویت اتصال"
+                    else -> "🟠 لینک ذخیره شده ولی هنوز سروری دریافت نشده"
+                }
+                textSize = 11.8f
+                setTextColor(if (subCount > 0) Color.parseColor("#34D399") else Color.parseColor("#CBD5E1"))
+                setPadding(0, dp(4), 0, dp(10))
+            })
+
+            val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(TextView(this@MainActivity).apply {
+                text = if (subUrl.isBlank()) "افزودن لینک" else "ویرایش لینک"
+                textSize = 12.5f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                setPadding(dp(10), dp(9), dp(10), dp(9))
+                background = roundedBg(Color.parseColor("#1B3B33"), 12)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                setOnClickListener {
+                    dialog.dismiss()
+                    showSubscriptionDialog()
+                }
+            })
+            row.addView(TextView(this@MainActivity).apply {
+                text = "بروزرسانی سرورها"
+                textSize = 12.5f
+                setTextColor(Color.WHITE)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(dp(10), dp(9), dp(10), dp(9))
+                background = roundedBg(Color.parseColor("#10B981"), 12)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    dialog.dismiss()
+                    if (SubscriptionFeed.getUrl(this@MainActivity).isBlank()) {
+                        Toast.makeText(this@MainActivity, "اول لینک سابسکریپشن را وارد کن.", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    Toast.makeText(this@MainActivity, "در حال دریافت سرورها...", Toast.LENGTH_SHORT).show()
+                    bgExecutor.execute {
+                        val count = SubscriptionFeed.refresh(this@MainActivity)
+                        mainHandler.post {
+                            val msg = if (count > 0) "$count سرور از سابسکریپشن ذخیره شد ✓"
+                            else "دریافت سابسکریپشن ناموفق بود؛ لینک را بررسی کن"
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            })
+            addView(row)
+        }
+        root.addView(subCard)
+
         root.addView(fxCard)
 
         val dnsttCfg = FreeOfficialCores.getDnsttConfig(this)
@@ -2137,6 +2210,50 @@ class MainActivity : AppCompatActivity() {
                 NetworkSmartAnalyzer.setSavedEngineMode(this, 3)
                 refreshUiState()
                 Toast.makeText(this, "تنظیمات DNSTT ذخیره شد ✓", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("انصراف", null)
+            .show()
+    }
+
+    private fun showSubscriptionDialog() {
+        val current = SubscriptionFeed.getUrl(this)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(8))
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+
+        layout.addView(TextView(this).apply {
+            text = "لینک سابسکریپشن خودت را وارد کن (vless / vmess / trojan / ss). سرورهای این لینک اول از همه برای اتصال امتحان می‌شوند."
+            textSize = 12.5f
+            setPadding(0, 0, 0, dp(12))
+        })
+
+        val etUrl = EditText(this).apply {
+            hint = "https://example.com/sub"
+            setText(current)
+            inputType = InputType.TYPE_TEXT_VARIATION_URI
+        }
+        layout.addView(etUrl)
+
+        AlertDialog.Builder(this)
+            .setTitle("🎯 لینک سابسکریپشن")
+            .setView(layout)
+            .setPositiveButton("ذخیره و دریافت") { _, _ ->
+                SubscriptionFeed.setUrl(this, etUrl.text.toString())
+                Toast.makeText(this, "در حال دریافت سرورها...", Toast.LENGTH_SHORT).show()
+                bgExecutor.execute {
+                    val count = SubscriptionFeed.refresh(this)
+                    mainHandler.post {
+                        val msg = if (count > 0) "$count سرور از سابسکریپشن ذخیره شد ✓"
+                        else "دریافت سابسکریپشن ناموفق بود؛ لینک را بررسی کن"
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            .setNeutralButton("حذف") { _, _ ->
+                SubscriptionFeed.clear(this)
+                Toast.makeText(this, "سابسکریپشن حذف شد", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("انصراف", null)
             .show()

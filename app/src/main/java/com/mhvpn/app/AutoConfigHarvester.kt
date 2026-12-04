@@ -131,6 +131,20 @@ object AutoConfigHarvester {
         forceRefresh: Boolean = false,
         onProgress: (String) -> Unit
     ): List<ServerCandidate> {
+        val base = harvestAndRankInternal(preferredCountry, filterMode, forceRefresh, onProgress)
+        return try {
+            SubscriptionFeed.mergeWithCandidates(base)
+        } catch (_: Throwable) {
+            base
+        }
+    }
+
+    private fun harvestAndRankInternal(
+        preferredCountry: String = "",
+        filterMode: String = "ALL",
+        forceRefresh: Boolean = false,
+        onProgress: (String) -> Unit
+    ): List<ServerCandidate> {
         if (!forceRefresh) {
             pinnedServer?.let { pinned ->
                 if (preferredCountry.isBlank() || preferredCountry == "ALL" || pinned.country.contains(preferredCountry)) {
