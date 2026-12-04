@@ -1,0 +1,375 @@
+package com.mhvpn.app
+
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
+
+object SingBoxConfigBuilder {
+
+    fun isSupportedUri(uri: String): Boolean {
+        val t = uri.trim().lowercase()
+        return t.startsWith("hysteria2://") ||
+            t.startsWith("hy2://") ||
+            t.startsWith("tuic://") ||
+            t.startsWith("vless://") ||
+            t.startsWith("vmess://") ||
+            t.startsWith("trojan://") ||
+            t.startsWith("ss://")
+    }
+
+    fun buildConfig(rawUri: String, localSocksPort: Int = 10809): String? {
+        val uri = rawUri.trim()
+        val outbound = when {
+            uri.startsWith("hysteria2://", true) || uri.startsWith("hy2://", true) -> parseHysteria2(uri)
+            uri.startsWith("tuic://", true) -> parseTuic(uri)
+            uri.startsWith("vless://", true) -> parseVless(uri)
+            uri.startsWith("vmess://", true) -> parseVmess(uri)
+            uri.startsWith("trojan://", true) -> parseTrojan(uri)
+            uri.startsWith("ss://", true) -> parseShadowsocks(uri)
+            else -> null
+        } ?: return null
+
+        val dns = JSONObject().apply {
+            put("servers", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("tag", "remote-dns")
+                    put("address", "https://1.1.1.1/dns-query")
+                    put("detour", "proxy-out")
+                })
+                put(JSONObject().apply {
+                    put("tag", "local-dns")
+                    put("address", "local")
+                    put("detour", "direct-out")
+                })
+            })
+            put("rules", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("domain_suffix", JSONArray().put(".ir"))
+                    put("server", "local-dns")
+                })
+            })
+            put("final", "remote-dns")
+            put("strategy", "ipv4_only")
+            put("disable_cache", false)
+        }
+
+        val inbounds = JSONArray().apply {
+            put(JSONObject().apply {
+                put("type", "mixed")
+                put("tag", "mixed-in")
+                put("listen", "127.0.0.1")
+                put("listen_port", localSocksPort)
+                put("sniff", true)
+                put("sniff_override_destination", true)
+            })
+        }
+
+        val outbounds = JSONArray().apply {
+            put(outbound)
+            put(JSONObject().put("type", "direct").put("tag", "direct-out"))
+            put(JSONObject().put("type", "block").put("tag", "block-out"))
+        }
+
+        val routeRules = JSONArray().apply {
+            put(JSONObject().apply {
+                put("ip_cidr", JSONArray().put("10.10.34.0/24").put("2001:4188:2:600::/64"))
+                put("outbound", "block-out")
+            })
+            put(JSONObject().apply {
+                put("domain_suffix", JSONArray().put(".ir"))
+                put("outbound", "direct-out")
+            })
+            put(JSONObject().apply {
+                put("ip_is_private", true)
+                put("outbound", "direct-out")
+            })
+            put(JSONObject().apply {
+                put("network", "udp")
+                put("port", 443)
+                put("outbound", "block-out")
+            })
+        }
+
+        val route = JSONObject().apply {
+            put("rules", routeRules)
+            put("final", "proxy-out")
+            put("auto_detect_interface", true)
+        }
+
+        return JSONObject().apply {
+            put("log", JSONObject().put("level", "warn").put("timestamp", false))
+            put("dns", dns)
+            put("inbounds", inbounds)
+            put("outbounds", outbounds)
+            put("route", route)
+        }.toString(2)
+    }
+
+    private fun parseHysteria2(uri: String): JSONObject? {
+        val rest = uri.substringAfter("://")
+        val (main, query, _) = splitLink(rest)
+        val at = main.lastIndexOf('@')
+        if (at <= 0) return null
+        val password = urlDecode(main.substring(0, at))
+        val (host, port) = splitHostPort(main.substring(at + 1), 443) ?: return null
+        if (isLoopback(host)) return null
+        val q = parseQuery(query)
+        val sni = q["sni"]?.takeIf { it.isNotEmpty() } ?: host
+        val insecure = q["insecure"] == "1" || q["allowInsecure"] == "1" || q["insecure"] == "true"
+
+        return JSONObject().apply {
+            put("type", "hysteria2")
+            put("tag", "proxy-out")
+            put("server", host)
+            put("server_port", port)
+            put("password", password)
+            put("up_mbps", 50)
+            put("down_mbps", 100)
+            val obfsType = q["obfs"]
+            val obfsPass = q["obfs-password"]
+            if (!obfsType.isNullOrEmpty() && !obfsPass.isNullOrEmpty()) {
+                put("obfs", JSONObject().put("type", obfsType).put("password", obfsPass))
+            }
+            put("tls", JSONObject().apply {
+                put("enabled", true)
+                put("server_name", sni)
+                put("insecure", insecure)
+            })
+        }
+    }
+
+    private fun parseTuic(uri: String): JSONObject? {
+        val rest = uri.substringAfter("://")
+        val (main, query, _) = splitLink(rest)
+        val at = main.lastIndexOf('@')
+        if (at <= 0) return null
+        val creds = main.substring(0, at)
+        val colon = creds.indexOf(':')
+        if (colon <= 0) return null
+        val uuid = urlDecode(creds.substring(0, colon))
+        val password = urlDecode(creds.substring(colon + 1))
+        val (host, port) = splitHostPort(main.substring(at + 1), 443) ?: return null
+        if (isLoopback(host)) return null
+        val q = parseQuery(query)
+        val sni = q["sni"]?.takeIf { it.isNotEmpty() } ?: host
+        val cc = q["congestion_control"]?.takeIf { it.isNotEmpty() } ?: "bbr"
+        val relay = q["udp_relay_mode"]?.takeIf { it.isNotEmpty() } ?: "native"
+        val insecure = q["allow_insecure"] == "1" || q["insecure"] == "1"
+
+        return JSONObject().apply {
+            put("type", "tuic")
+            put("tag", "proxy-out")
+            put("server", host)
+            put("server_port", port)
+            put("uuid", uuid)
+            put("password", password)
+            put("congestion_control", cc)
+            put("udp_relay_mode", relay)
+            put("tls", JSONObject().apply {
+                put("enabled", true)
+                put("server_name", sni)
+                put("insecure", insecure)
+                put("alpn", JSONArray().put(q["alpn"]?.takeIf { it.isNotEmpty() } ?: "h3"))
+            })
+        }
+    }
+
+    private fun parseVless(uri: String): JSONObject? {
+        val rest = uri.substringAfter("://")
+        val (main, query, _) = splitLink(rest)
+        val at = main.lastIndexOf('@')
+        if (at <= 0) return null
+        val uuid = main.substring(0, at)
+        val (host, port) = splitHostPort(main.substring(at + 1), 443) ?: return null
+        if (isLoopback(host)) return null
+        val q = parseQuery(query)
+        val security = q["security"] ?: "none"
+        val net = q["type"] ?: "tcp"
+        val sni = q["sni"]?.takeIf { it.isNotEmpty() } ?: q["host"]?.takeIf { it.isNotEmpty() } ?: host
+        val fp = q["fp"]?.takeIf { it.isNotEmpty() } ?: "chrome"
+
+        return JSONObject().apply {
+            put("type", "vless")
+            put("tag", "proxy-out")
+            put("server", host)
+            put("server_port", port)
+            put("uuid", uuid)
+            val flow = q["flow"]
+            if (!flow.isNullOrEmpty() && (security == "tls" || security == "reality")) {
+                put("flow", flow)
+            }
+            if (security == "tls" || security == "reality") {
+                put("tls", JSONObject().apply {
+                    put("enabled", true)
+                    put("server_name", sni)
+                    put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
+                    if (security == "reality") {
+                        put("reality", JSONObject().apply {
+                            put("enabled", true)
+                            put("public_key", q["pbk"] ?: "")
+                            put("short_id", q["sid"] ?: "")
+                        })
+                    }
+                })
+            }
+            buildTransport(net, q["host"], q["path"] ?: q["serviceName"])?.let { put("transport", it) }
+        }
+    }
+
+    private fun parseTrojan(uri: String): JSONObject? {
+        val rest = uri.substringAfter("://")
+        val (main, query, _) = splitLink(rest)
+        val at = main.lastIndexOf('@')
+        if (at <= 0) return null
+        val password = urlDecode(main.substring(0, at))
+        val (host, port) = splitHostPort(main.substring(at + 1), 443) ?: return null
+        if (isLoopback(host)) return null
+        val q = parseQuery(query)
+        val sni = q["sni"]?.takeIf { it.isNotEmpty() } ?: q["host"]?.takeIf { it.isNotEmpty() } ?: host
+        val fp = q["fp"]?.takeIf { it.isNotEmpty() } ?: "chrome"
+
+        return JSONObject().apply {
+            put("type", "trojan")
+            put("tag", "proxy-out")
+            put("server", host)
+            put("server_port", port)
+            put("password", password)
+            put("tls", JSONObject().apply {
+                put("enabled", true)
+                put("server_name", sni)
+                put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
+            })
+            buildTransport(q["type"] ?: "tcp", q["host"], q["path"] ?: q["serviceName"])?.let { put("transport", it) }
+        }
+    }
+
+    private fun parseVmess(uri: String): JSONObject? {
+        val b64 = uri.substringAfter("://").trim()
+        val jsonStr = decodeBase64(b64) ?: return null
+        val j = runCatching { JSONObject(jsonStr) }.getOrNull() ?: return null
+        val host = j.optString("add", "")
+        val port = j.optInt("port", 0)
+        val uuid = j.optString("id", "")
+        if (host.isEmpty() || port <= 0 || uuid.isEmpty() || isLoopback(host)) return null
+
+        val net = j.optString("net", "tcp")
+        val tlsVal = j.optString("tls", "none")
+        val sni = j.optString("sni", "").ifEmpty { j.optString("host", "").ifEmpty { host } }
+
+        return JSONObject().apply {
+            put("type", "vmess")
+            put("tag", "proxy-out")
+            put("server", host)
+            put("server_port", port)
+            put("uuid", uuid)
+            put("alter_id", j.optInt("aid", 0))
+            put("security", "auto")
+            if (tlsVal == "tls") {
+                put("tls", JSONObject().apply {
+                    put("enabled", true)
+                    put("server_name", sni)
+                    put("utls", JSONObject().put("enabled", true).put("fingerprint", "chrome"))
+                })
+            }
+            buildTransport(net, j.optString("host", ""), j.optString("path", ""))?.let { put("transport", it) }
+        }
+    }
+
+    private fun parseShadowsocks(uri: String): JSONObject? {
+        val rest = uri.substringAfter("://").substringBefore('#')
+        val at = rest.lastIndexOf('@')
+        if (at <= 0) return null
+        val userInfo = rest.substring(0, at)
+        val (host, port) = splitHostPort(rest.substring(at + 1), 8388) ?: return null
+        if (isLoopback(host)) return null
+        val decoded = if (userInfo.contains(':')) userInfo else decodeBase64(userInfo) ?: return null
+        val sep = decoded.indexOf(':')
+        if (sep <= 0) return null
+        val method = decoded.substring(0, sep)
+        val password = decoded.substring(sep + 1)
+
+        return JSONObject().apply {
+            put("type", "shadowsocks")
+            put("tag", "proxy-out")
+            put("server", host)
+            put("server_port", port)
+            put("method", method)
+            put("password", password)
+        }
+    }
+
+    private fun buildTransport(net: String, host: String?, path: String?): JSONObject? {
+        return when (net.lowercase()) {
+            "ws" -> JSONObject().apply {
+                put("type", "ws")
+                if (!path.isNullOrEmpty()) put("path", path)
+                if (!host.isNullOrEmpty()) put("headers", JSONObject().put("Host", host))
+            }
+            "grpc" -> JSONObject().apply {
+                put("type", "grpc")
+                if (!path.isNullOrEmpty()) put("service_name", path)
+            }
+            "httpupgrade" -> JSONObject().apply {
+                put("type", "httpupgrade")
+                if (!host.isNullOrEmpty()) put("host", host)
+                if (!path.isNullOrEmpty()) put("path", path)
+            }
+            "h2", "http" -> JSONObject().apply {
+                put("type", "http")
+                if (!host.isNullOrEmpty()) put("host", JSONArray().put(host))
+                if (!path.isNullOrEmpty()) put("path", path)
+            }
+            else -> null
+        }
+    }
+
+    private fun splitLink(rest: String): Triple<String, String, String> {
+        val fragIdx = rest.indexOf('#')
+        val frag = if (fragIdx >= 0) rest.substring(fragIdx + 1) else ""
+        val beforeFrag = if (fragIdx >= 0) rest.substring(0, fragIdx) else rest
+        val qIdx = beforeFrag.indexOf('?')
+        val query = if (qIdx >= 0) beforeFrag.substring(qIdx + 1) else ""
+        val main = if (qIdx >= 0) beforeFrag.substring(0, qIdx) else beforeFrag
+        return Triple(main, query, frag)
+    }
+
+    private fun splitHostPort(hostPort: String, defaultPort: Int): Pair<String, Int>? {
+        val clean = hostPort.substringBefore('/')
+        val colon = clean.lastIndexOf(':')
+        if (colon <= 0) return clean.trim('[', ']') to defaultPort
+        val host = clean.substring(0, colon).trim('[', ']')
+        val port = clean.substring(colon + 1).toIntOrNull() ?: return null
+        if (host.isEmpty() || port !in 1..65535) return null
+        return host to port
+    }
+
+    private fun parseQuery(q: String): Map<String, String> {
+        val map = mutableMapOf<String, String>()
+        if (q.isEmpty()) return map
+        for (pair in q.split('&')) {
+            if (pair.isEmpty()) continue
+            val eq = pair.indexOf('=')
+            if (eq < 0) map[urlDecode(pair)] = ""
+            else map[urlDecode(pair.substring(0, eq))] = urlDecode(pair.substring(eq + 1))
+        }
+        return map
+    }
+
+    private fun urlDecode(s: String): String =
+        runCatching { URLDecoder.decode(s, "UTF-8") }.getOrDefault(s)
+
+    private fun decodeBase64(raw: String): String? = runCatching {
+        var b64 = raw.trim().replace('-', '+').replace('_', '/')
+        val pad = b64.length % 4
+        if (pad == 1) return null
+        if (pad > 0) b64 += "=".repeat(4 - pad)
+        String(Base64.decode(b64, Base64.DEFAULT), StandardCharsets.UTF_8)
+    }.getOrNull()
+
+    fun isLoopback(addr: String): Boolean {
+        val a = addr.trim().lowercase()
+        return a.isEmpty() || a == "localhost" || a == "::1" || a.startsWith("127.")
+    }
+}
