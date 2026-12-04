@@ -129,6 +129,7 @@ class MhVpnService : VpnService() {
 
     private fun connectInternal(forceNextServer: Boolean) {
         FreeOfficialCores.isAborted = false
+        AutoConfigHarvester.attach(this)
         currentState = STATE_CONNECTING
         connectedSinceMs = 0L
         rxSpeedBps = 0L

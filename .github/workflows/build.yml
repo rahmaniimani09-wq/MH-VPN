@@ -1,4 +1,4 @@
-name: Build MH VPN v2.0.9.3
+name: Build MH VPN v2.0.9.4
 
 on:
   push:
@@ -225,25 +225,66 @@ jobs:
       - name: Build Release APK
         run: gradle assembleRelease --stacktrace
 
+      - name: Verify required engine cores are packaged
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          unzip -tq "$APK"
+          unzip -Z1 "$APK" > /tmp/mh-vpn-apk-files.txt
+          if [ ! -s app/libs/libv2ray.aar ]; then
+            echo "::error::libv2ray.aar is missing from the build workspace; refusing to publish an APK without the Xray core."
+            exit 1
+          fi
+          for abi in arm64-v8a armeabi-v7a; do
+            for core in libsingbox.so libaether.so; do
+              if ! grep -Fxq "lib/$abi/$core" /tmp/mh-vpn-apk-files.txt; then
+                echo "::error::Release APK is missing $core for $abi; refusing to publish an incomplete build."
+                exit 1
+              fi
+            done
+            for core in libdnstt.so libarmanvpn.so; do
+              if ! grep -Fxq "lib/$abi/$core" /tmp/mh-vpn-apk-files.txt; then
+                echo "::warning::Release APK is missing $core for $abi."
+              fi
+            done
+          done
+          unzip -Z1 app/libs/libv2ray.aar | grep -E "^jni/(arm64-v8a|armeabi-v7a)/[^/]+\.so$" > /tmp/xray-cores.txt || true
+          if [ ! -s /tmp/xray-cores.txt ]; then
+            echo "::error::libv2ray.aar contains no native cores; refusing to publish."
+            exit 1
+          fi
+          while IFS= read -r entry; do
+            abi="${entry#jni/}"; abi="${abi%%/*}"
+            core="${entry##*/}"
+            if ! grep -Fxq "lib/$abi/$core" /tmp/mh-vpn-apk-files.txt; then
+              echo "::error::Release APK is missing Xray core $core for $abi; refusing to publish an incomplete build."
+              exit 1
+            fi
+          done < /tmp/xray-cores.txt
+          ls -lh "$APK"
+
       - name: Rename Release APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.0.9.3.apk
+          cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.0.9.4.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MH-VPN-v2.0.9.3
-          path: MH-VPN-v2.0.9.3.apk
+          name: MH-VPN-v2.0.9.4
+          path: MH-VPN-v2.0.9.4.apk
 
-      - name: Publish GitHub Release v2.0.9.3
+      - name: Publish GitHub Release v2.0.9.4
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.9.3
-          name: MH VPN v2.0.9.3
+          tag_name: v2.0.9.4
+          name: MH VPN v2.0.9.4
           body: |
-            - اضافه شدن موتور مستقل و مستقیم Aether (WARP واقعی با MASQUE HTTP/2 و ضد‌فیلتر Noize)
-            - اضافه شدن ورود از طریق مرورگر درون برنامه برای Firefox VPN (دور زدن کامل خطای ۴۰۶ با WebChannel موزیلا)
+            - رتبه‌بندی دقیق‌تر سرورها: برای سرورهای TLS یک دست‌دادن واقعی انجام می‌شود تا سرورهای ریست‌شده زودتر کنار بروند
+            - کش پایدار آخرین لیست سالم سرورها روی دستگاه؛ اگر منابع در دسترس نباشند اتصال با همان لیست انجام می‌شود
+            - منابع پشتیبان برای زمانی که منابع اصلی خالی یا ناقص برمی‌گردند
+            - بدون هیچ تغییری در موتورهای اتصال و کد Firefox VPN
             - نصب مستقیم روی نسخه 2.0.9.2 با کلید امضای دائمی
-          files: MH-VPN-v2.0.9.3.apk
+          files: MH-VPN-v2.0.9.4.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

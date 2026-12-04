@@ -11,8 +11,8 @@ android {
         applicationId "com.mhvpn.app"
         minSdk 29
         targetSdk 34
-        versionCode 2093
-        versionName "2.0.9.3"
+        versionCode 2094
+        versionName "2.0.9.4"
 
         ndk {
             abiFilters 'arm64-v8a', 'armeabi-v7a'

@@ -1,5 +1,6 @@
 package com.mhvpn.app
 
+import android.content.Context
 import android.util.Base64
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -12,6 +13,9 @@ import java.net.URLDecoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 
 object AutoConfigHarvester {
 
@@ -66,6 +70,15 @@ object AutoConfigHarvester {
         "https://free.alien7878.workers.dev/"
     )
 
+    // منابع پشتیبان: فقط وقتی منابع اصلی خالی یا خیلی کم برگردند استفاده می‌شوند
+    private val emergencyFeeds = listOf(
+        "https://cdn.jsdelivr.net/gh/barry-far/V2ray-Config@main/All_Configs_Sub.txt",
+        "https://cdn.jsdelivr.net/gh/Epodonios/v2ray-configs@main/All_Configs_Sub.txt",
+        "https://cdn.jsdelivr.net/gh/mahdibland/V2RayAggregator@master/Eternity.txt",
+        "https://raw.githubusercontent.com/ALIILAPRO/v2rayNG-Config/main/server.txt",
+        "https://raw.githubusercontent.com/soroushmirzaei/telegram-configs-collector/main/protocols/vless"
+    )
+
     // گلچین کانال‌های فعال تلگرامی (انتخاب چرخشی ۶ کانال در هر بار دریافت برای تنوع و سرعت بالا)
     private val telegramChannelPool = listOf(
         "AzadNet", "configraygan", "iranvasll", "filtershekan_channel",
@@ -92,6 +105,151 @@ object AutoConfigHarvester {
 
     private val cachedByMode = ConcurrentHashMap<String, Pair<Long, List<ServerCandidate>>>()
     private val deadEndpoints = ConcurrentHashMap<String, Long>()
+
+    // کش پایدار آخرین لیست سالم روی دیسک: اگر همه منابع بسته باشند، اتصال با همان لیست انجام می‌شود
+    private const val HARVEST_DISK_PREFS = "mh_vpn_harvest_cache_v1"
+    private const val HARVEST_SNAPSHOT_MAX_AGE_MS = 6 * 60 * 60 * 1000L
+    @Volatile private var appContext: Context? = null
+
+    fun attach(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    private fun saveHarvestSnapshot(cacheKey: String, list: List<ServerCandidate>) {
+        val ctx = appContext ?: return
+        try {
+            val uris = JSONArray()
+            for (item in list.take(40)) uris.put(item.rawUri)
+            val payload = JSONObject().put("ts", System.currentTimeMillis()).put("uris", uris)
+            ctx.getSharedPreferences(HARVEST_DISK_PREFS, Context.MODE_PRIVATE)
+                .edit().putString(cacheKey, payload.toString()).apply()
+        } catch (_: Throwable) { }
+    }
+
+    private fun loadHarvestSnapshot(cacheKey: String): List<ServerCandidate> {
+        val ctx = appContext ?: return emptyList()
+        return try {
+            val raw = ctx.getSharedPreferences(HARVEST_DISK_PREFS, Context.MODE_PRIVATE)
+                .getString(cacheKey, null)
+            if (raw.isNullOrBlank()) return emptyList()
+            val payload = JSONObject(raw)
+            if (System.currentTimeMillis() - payload.optLong("ts", 0L) > HARVEST_SNAPSHOT_MAX_AGE_MS) return emptyList()
+            val uris = payload.optJSONArray("uris") ?: return emptyList()
+            val restored = ArrayList<ServerCandidate>(uris.length())
+            for (i in 0 until uris.length()) {
+                val uri = uris.optString(i, "")
+                if (uri.isBlank()) continue
+                parseCandidateOnly(uri, 7000 + i)?.let { restored.add(it) }
+            }
+            restored
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private val ipv4LiteralRegex = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+
+    /** SNI واقعی سرور: پارامتر sni یا host لینک، وگرنه خود میزبان. */
+    private fun extractSni(uriStr: String, fallbackHost: String): String {
+        return try {
+            val query = uriStr.substringBefore("#").substringAfter("?", "")
+            if (query.isNotEmpty()) {
+                for (pair in query.split("&")) {
+                    val eq = pair.indexOf('=')
+                    if (eq <= 0) continue
+                    val key = pair.substring(0, eq).lowercase()
+                    if (key == "sni" || key == "host") {
+                        val value = URLDecoder.decode(pair.substring(eq + 1), "UTF-8").trim()
+                        if (value.isNotEmpty() && !value.startsWith("[")) return value
+                    }
+                }
+            }
+            fallbackHost
+        } catch (_: Throwable) {
+            fallbackHost
+        }
+    }
+
+    /** آیا این سرور TLS ساده دارد؟ (REALITY و Shadowsocks و Hysteria و TUIC نه) */
+    private fun isPlainTlsCandidate(uriStr: String): Boolean {
+        val lower = uriStr.lowercase()
+        if (lower.startsWith("ss://") || lower.startsWith("hysteria2://") ||
+            lower.startsWith("hy2://") || lower.startsWith("tuic://")
+        ) return false
+        if (lower.startsWith("vmess://")) {
+            return try {
+                val json = decodeBase64Safe(uriStr.substringAfter("://").trim())
+                json != null && JSONObject(json).optString("tls", "none").equals("tls", ignoreCase = true)
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        if (lower.startsWith("trojan://")) return true
+        val query = uriStr.substringBefore("#").substringAfter("?", "")
+        if (query.isEmpty()) return false
+        return query.split("&").any { it.equals("security=tls", ignoreCase = true) }
+    }
+
+    /** دست‌دادن واقعی TLS با SNI؛ فقط اثبات می‌کند مسیر تا سرور کار می‌کند. عدد منفی = شکست. */
+    private fun tlsHandshakeProbe(host: String, sni: String, port: Int, timeoutMs: Int = 1500): Long {
+        return try {
+            val start = System.currentTimeMillis()
+            val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+            (factory.createSocket() as SSLSocket).use { ssl ->
+                ssl.soTimeout = timeoutMs
+                ssl.connect(InetSocketAddress(host, port), timeoutMs)
+                if (sni.isNotBlank() && sni.contains('.') && !ipv4LiteralRegex.matches(sni)) {
+                    try {
+                        val params = ssl.sslParameters
+                        params.serverNames = listOf(SNIHostName(sni))
+                        ssl.sslParameters = params
+                    } catch (_: Throwable) { }
+                }
+                ssl.startHandshake()
+            }
+            (System.currentTimeMillis() - start).coerceAtLeast(1L)
+        } catch (_: Throwable) {
+            -1L
+        }
+    }
+
+    /**
+     * رتبه‌بندی واقعی‌تر: برای سرورهای TLS یک دست‌دادن واقعی زده می‌شود.
+     * سروری که پورتش باز است ولی TLS را ریست می‌کند حذف نمی‌شود؛ فقط به انتهای لیست می‌رود
+     * تا هیچ سروری از دست نرود و اگر همه رد شوند، همان ترتیب قبلی حفظ شود.
+     */
+    private fun refineWithTlsProbe(candidates: List<ServerCandidate>): List<ServerCandidate> {
+        if (candidates.isEmpty() || FreeOfficialCores.isAborted) return candidates
+        val targets = candidates.filter { isPlainTlsCandidate(it.rawUri) }.take(18)
+        if (targets.isEmpty()) return candidates
+        val pool = Executors.newFixedThreadPool(targets.size.coerceAtMost(14))
+        val futures = targets.map { cand ->
+            cand.id to pool.submit<Long> {
+                if (FreeOfficialCores.isAborted) return@submit -1L
+                tlsHandshakeProbe(cand.host, extractSni(cand.rawUri, cand.host), cand.port)
+            }
+        }
+        pool.shutdown()
+        val measuredById = HashMap<String, Long>(targets.size)
+        val deadline = System.currentTimeMillis() + 2000L
+        for ((id, future) in futures) {
+            val remaining = deadline - System.currentTimeMillis()
+            measuredById[id] = try {
+                future.get(remaining.coerceIn(100L, 1800L), TimeUnit.MILLISECONDS)
+            } catch (_: Throwable) {
+                -1L
+            }
+        }
+        try { pool.shutdownNow() } catch (_: Throwable) { }
+        return candidates.map { cand ->
+            val measured = measuredById[cand.id]
+            when {
+                measured == null -> cand
+                measured > 0L -> cand.copy(pingMs = measured)
+                else -> cand.copy(pingMs = cand.pingMs + 4000L)
+            }
+        }
+    }
 
     @Volatile var lastHarvestedList: List<ServerCandidate> = emptyList()
     @Volatile var pinnedServer: ServerCandidate? = null
@@ -164,7 +322,7 @@ object AutoConfigHarvester {
         val rotatingTgFeeds = telegramChannelPool.shuffled().take(6).map { "https://t.me/s/$it" }
         val combinedFeeds = (baseFeeds + rotatingTgFeeds).distinct()
 
-        val rawLinks = fetchFeedBatch(
+        var rawLinks = fetchFeedBatch(
             feeds = combinedFeeds,
             maxLinks = 180,
             includeSingBoxOnly = (filterMode == "SINGBOX"),
@@ -172,7 +330,31 @@ object AutoConfigHarvester {
             progressMsg = "دریافت هم‌زمان از مخازن پرسرعت و کانال‌های فعال..."
         )
 
-        if (rawLinks.isEmpty() || FreeOfficialCores.isAborted) return emptyList()
+        // اگر منابع اصلی چیزی نداشتند یا خیلی کم بود، منابع پشتیبان امتحان می‌شوند
+        if (!FreeOfficialCores.isAborted && rawLinks.size < 6) {
+            onProgress("منابع اصلی کم بودند؛ بررسی منابع پشتیبان...")
+            val backupLinks = fetchFeedBatch(
+                feeds = emergencyFeeds,
+                maxLinks = 120,
+                includeSingBoxOnly = (filterMode == "SINGBOX"),
+                onProgress = onProgress,
+                progressMsg = "دریافت از منابع پشتیبان..."
+            )
+            if (backupLinks.isNotEmpty()) rawLinks = (rawLinks + backupLinks).distinct()
+        }
+
+        if (FreeOfficialCores.isAborted) return emptyList()
+
+        // آخرین راه‌حل: لیست سالم ذخیره‌شده روی دستگاه
+        if (rawLinks.isEmpty()) {
+            val snapshot = loadHarvestSnapshot(cacheKey)
+            if (snapshot.isNotEmpty()) {
+                onProgress("منابع در دسترس نبودند؛ استفاده از آخرین لیست ذخیره‌شده (${snapshot.size} سرور)...")
+                cachedByMode[cacheKey] = System.currentTimeMillis() to snapshot
+                return snapshot
+            }
+            return emptyList()
+        }
         onProgress("پینگ موازی ${rawLinks.size} سرور کشف‌شده...")
 
         val pool = Executors.newFixedThreadPool(28)
@@ -201,12 +383,13 @@ object AutoConfigHarvester {
         }
         try { pool.shutdownNow() } catch (_: Throwable) { }
 
+        val refined = refineWithTlsProbe(healthy)
         val sorted = if (filterMode == "SINGBOX") {
-            healthy.sortedWith(compareBy<ServerCandidate> {
+            refined.sortedWith(compareBy<ServerCandidate> {
                 if (it.protocolType == "hysteria2" || it.protocolType == "tuic") 0 else 1
             }.thenBy { it.pingMs })
         } else {
-            healthy.filter { it.protocolType != "hysteria2" && it.protocolType != "tuic" }.sortedBy { it.pingMs }
+            refined.filter { it.protocolType != "hysteria2" && it.protocolType != "tuic" }.sortedBy { it.pingMs }
         }
 
         if (sorted.isNotEmpty()) lastHarvestedList = sorted.take(50)
@@ -228,6 +411,13 @@ object AutoConfigHarvester {
         val finalList = result.take(35)
         if (finalList.isNotEmpty()) {
             cachedByMode[cacheKey] = System.currentTimeMillis() to finalList
+            saveHarvestSnapshot(cacheKey, finalList)
+        } else {
+            val snapshot = loadHarvestSnapshot(cacheKey)
+            if (snapshot.isNotEmpty()) {
+                onProgress("سرور زنده‌ای پیدا نشد؛ آخرین لیست ذخیره‌شده بررسی می‌شود (${snapshot.size} سرور)...")
+                return snapshot
+            }
         }
         return finalList
     }
