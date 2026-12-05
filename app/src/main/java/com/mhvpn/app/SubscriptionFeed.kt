@@ -5,6 +5,7 @@ import android.util.Base64
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /**
@@ -84,7 +85,7 @@ object SubscriptionFeed {
             return 0
         }
 
-        val text = decodeBody(body)
+        val text = decodeBody(body).let { fromSip008(it) ?: it }
         if (text.isBlank()) return 0
 
         val links = linkedSetOf<String>()
@@ -156,7 +157,38 @@ object SubscriptionFeed {
         return merged
     }
 
-    /** بدنهٔ سابسکریپشن ممکن است متن خام باشد یا یک بلوک base64. */
+    /**
+     * قالب SIP008 (JSON): آرایه‌ای از سرورهای Shadowsocks. هر مورد به یک لینک ss:// تبدیل
+     * می‌شود تا از همان فیلتر و پارسر موجود بگذرد. اگر متن JSON آرایه نباشد null برمی‌گرداند.
+     */
+    private fun fromSip008(text: String): String? {
+        val t = text.trim()
+        if (!t.startsWith("[")) return null
+        return try {
+            val arr = JSONArray(t)
+            val out = StringBuilder()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val method = o.optString("method")
+                val password = o.optString("password")
+                val host = o.optString("server")
+                val port = o.optInt("server_port", 0)
+                if (method.isBlank() || password.isBlank() || host.isBlank() || port !in 1..65535) continue
+                if (o.optString("plugin").isNotBlank()) continue
+                val userInfo = Base64.encodeToString("$method:$password".toByteArray(), Base64.NO_WRAP or Base64.URL_SAFE)
+                val hostPart = if (host.contains(':')) "[$host]" else host
+                val name = o.optString("remarks").takeIf { it.isNotBlank() }?.let { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+                out.append("ss://").append(userInfo).append('@').append(hostPart).append(':').append(port)
+                if (name != null) out.append('#').append(name)
+                out.append('\n')
+            }
+            out.toString().takeIf { it.isNotBlank() }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** بدنهٔ بلوک base64 یا متن خام را برمی‌گرداند. */
     private fun decodeBody(body: String): String {
         val raw = body.trim()
         if (raw.isEmpty()) return ""

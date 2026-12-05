@@ -1,4 +1,4 @@
-name: Build MH VPN v2.0.9.5
+name: Build MH VPN v2.0.9.6
 
 on:
   push:
@@ -266,25 +266,25 @@ jobs:
 
       - name: Rename Release APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.0.9.5.apk
+          cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.0.9.6.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MH-VPN-v2.0.9.5
-          path: MH-VPN-v2.0.9.5.apk
+          name: MH-VPN-v2.0.9.6
+          path: MH-VPN-v2.0.9.6.apk
 
-      - name: Publish GitHub Release v2.0.9.5
+      - name: Publish GitHub Release v2.0.9.6
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.9.5
-          name: MH VPN v2.0.9.5
+          tag_name: v2.0.9.6
+          name: MH VPN v2.0.9.6
           body: |
-            - رتبه‌بندی دقیق‌تر سرورها: برای سرورهای TLS یک دست‌دادن واقعی انجام می‌شود تا سرورهای ریست‌شده زودتر کنار بروند
-            - کش پایدار آخرین لیست سالم سرورها روی دستگاه؛ اگر منابع در دسترس نباشند اتصال با همان لیست انجام می‌شود
-            - منابع پشتیبان برای زمانی که منابع اصلی خالی یا ناقص برمی‌گردند
-            - بدون هیچ تغییری در موتورهای اتصال و کد Firefox VPN
-            - نصب مستقیم روی نسخه 2.0.9.2 با کلید امضای دائمی
-          files: MH-VPN-v2.0.9.5.apk
+            - سابسکریپشن شخصی به منوی همبرگری منتقل شد؛ سرورهای آن مستقل از موتورهای اصلی اضافه می‌شوند
+            - Firefox VPN در لیست انتخاب موتور اتصال اضافه شد
+            - پشتیبانی از قالب SIP008 در سابسکریپشن شخصی
+            - بدون تغییر در موتورهای اتصال موجود
+            - نصب مستقیم روی نسخه 2.0.9.5 با کلید امضای دائمی
+          files: MH-VPN-v2.0.9.6.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
