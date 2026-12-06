@@ -61,6 +61,90 @@ object FreeOfficialCores {
         }
     }
 
+    /**
+     * یک کانفیگ شخصی را بالا می‌آورد و پورت SOCKS محلی را برمی‌گرداند؛ ۰ یا کمتر یعنی شکست.
+     *
+     * مستقل از موتورها: نه فید می‌خواند، نه سرور انتخاب می‌کند و نه کش موتورها را
+     * تغییر می‌دهد. sing-box برای پروتکل‌هایی که پشتیبانی می‌کند، وگرنه Xray.
+     */
+    fun startPersonalConfig(
+        context: Context,
+        vpnService: VpnService,
+        configUri: String,
+        onLog: (String) -> Unit
+    ): Int {
+        stopAll()
+
+        val uri = configUri.trim()
+        if (SingBoxConfigBuilder.isSupportedUri(uri)) {
+            onLog("🎯 اجرای کانفیگ شخصی با هستهٔ sing-box...")
+            val socksPort = findFreeLocalPort()
+            val cfgJson = SingBoxConfigBuilder.buildConfig(uri, socksPort)
+            if (cfgJson != null && SingBoxEngine.start(context, cfgJson, socksPort)) {
+                synchronized(coreLock) {
+                    activeSocksPort = socksPort
+                    activeHttpPort = -1
+                }
+                val probe = try {
+                    SingBoxEngine.measureRealSpeedThroughSocks(socksPort)
+                } catch (_: Throwable) {
+                    null
+                }
+                if (probe != null && probe.ok) {
+                    synchronized(coreLock) {
+                        lastMeasuredPingMs = probe.realPingMs.coerceAtLeast(1L)
+                        activeServerCountry = "🎯 کانفیگ شخصی"
+                    }
+                    onLog("✓ کانفیگ شخصی وصل شد (${probe.realPingMs}ms)")
+                    return socksPort
+                }
+                onLog("⚠ کانفیگ شخصی با sing-box عبور دیتا نداشت؛ تلاش با Xray...")
+            }
+            stopAll()
+        }
+
+        val socksPort = findFreeLocalPort()
+        var httpPort = findFreeLocalPort()
+        if (httpPort == socksPort) httpPort = socksPort + 1
+
+        val candidate = AutoConfigHarvester.parseCandidateOnly(uri, 700) ?: run {
+            onLog("✕ این کانفیگ پشتیبانی نمی‌شود.")
+            return -1
+        }
+        val configJson = AutoConfigHarvester.buildXrayJson(
+            candidate = candidate,
+            socksPort = socksPort,
+            fragmentMode = 0,
+            httpPort = httpPort
+        ) ?: run {
+            onLog("✕ این کانفیگ پشتیبانی نمی‌شود.")
+            return -1
+        }
+
+        ensureXrayEnv(context)
+        val controller = startXrayController(configJson, vpnService) ?: run {
+            onLog("✕ اجرای هستهٔ Xray برای کانفیگ شخصی ناموفق بود.")
+            return -1
+        }
+        synchronized(coreLock) {
+            activeController = controller
+            activeSocksPort = socksPort
+            activeHttpPort = httpPort
+        }
+
+        runCatching { Thread.sleep(200) }
+        if (isAborted) {
+            stopAll()
+            return -1
+        }
+        synchronized(coreLock) {
+            lastMeasuredPingMs = 60L
+            activeServerCountry = "🎯 کانفیگ شخصی"
+        }
+        onLog("✓ کانفیگ شخصی با Xray بالا آمد.")
+        return socksPort
+    }
+
     fun startXraySmartAuto(
         context: Context,
         vpnService: VpnService,

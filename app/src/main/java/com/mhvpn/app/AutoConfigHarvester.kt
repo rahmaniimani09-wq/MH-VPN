@@ -28,6 +28,7 @@ object AutoConfigHarvester {
 
     // مخازن اصلی گیت‌هاب (تفکیک‌شده و پرسرعت) + ربات و باران وی‌پی‌ان
     private val tier1GeneralFeeds = listOf(
+        "https://raw.githubusercontent.com/MMDMORGAN/MMD-LIST/refs/heads/main/mmdlist",
         "https://cdn.jsdelivr.net/gh/MohammadBahemmat/V2ray-Collector@main/Tested.txt",
         "https://cdn.jsdelivr.net/gh/rzashakeri/v2ray-configs@main/configs/vless.txt",
         "https://cdn.jsdelivr.net/gh/SoliSpirit/v2ray-configs@main/Protocols/vless.txt",
@@ -131,12 +132,7 @@ object AutoConfigHarvester {
         forceRefresh: Boolean = false,
         onProgress: (String) -> Unit
     ): List<ServerCandidate> {
-        val base = harvestAndRankInternal(preferredCountry, filterMode, forceRefresh, onProgress)
-        return try {
-            SubscriptionFeed.mergeWithCandidates(base)
-        } catch (_: Throwable) {
-            base
-        }
+        return harvestAndRankInternal(preferredCountry, filterMode, forceRefresh, onProgress)
     }
 
     private fun harvestAndRankInternal(

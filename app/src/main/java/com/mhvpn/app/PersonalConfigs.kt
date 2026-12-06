@@ -1,0 +1,173 @@
+package com.mhvpn.app
+
+import android.content.Context
+import android.util.Base64
+import org.json.JSONArray
+import java.net.URLDecoder
+
+/**
+ * کانفیگ‌های شخصی کاربر، جدا از موتورهای برنامه.
+ *
+ * هر کانفیگی که کاربر وارد یا ایمپورت می‌کند فقط در همین بخش می‌ماند و هیچ‌وقت به
+ * لیست سرورهای موتورهای اصلی (AutoConfigHarvester) اضافه نمی‌شود. اتصال هم فقط با
+ * همان کانفیگ انتخاب‌شده انجام می‌شود.
+ */
+object PersonalConfigs {
+
+    private const val PREFS = "mh_vpn_personal_configs_v1"
+    private const val KEY_ITEMS = "items"
+    private const val KEY_SHARE_URL = "share_url"
+
+    private const val MAX_ITEMS = 200
+
+    data class Item(val uri: String, val label: String, val scheme: String, val host: String, val port: Int)
+
+    private val linkRegex = Regex(
+        """(vless|vmess|trojan|ss|hysteria2|hy2|tuic)://[^\s"'<>]+""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** لینکی که کاربر برای دریافت گروهی کانفیگ‌ها وارد کرده (اختیاری). */
+    fun getShareUrl(context: Context): String =
+        prefs(context).getString(KEY_SHARE_URL, "").orEmpty().trim()
+
+    fun setShareUrl(context: Context, url: String) {
+        prefs(context).edit().putString(KEY_SHARE_URL, url.trim()).apply()
+    }
+
+    fun items(context: Context): List<Item> {
+        val raw = prefs(context).getString(KEY_ITEMS, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val out = ArrayList<Item>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val uri = o.optString("uri")
+                if (uri.isBlank()) continue
+                out.add(
+                    Item(
+                        uri = uri,
+                        label = o.optString("label"),
+                        scheme = o.optString("scheme"),
+                        host = o.optString("host"),
+                        port = o.optInt("port", 0)
+                    )
+                )
+            }
+            out
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun save(context: Context, list: List<Item>) {
+        val arr = JSONArray()
+        for (item in list) {
+            arr.put(org.json.JSONObject().apply {
+                put("uri", item.uri)
+                put("label", item.label)
+                put("scheme", item.scheme)
+                put("host", item.host)
+                put("port", item.port)
+            })
+        }
+        prefs(context).edit().putString(KEY_ITEMS, arr.toString()).apply()
+    }
+
+    fun clear(context: Context) {
+        prefs(context).edit().remove(KEY_ITEMS).remove(KEY_SHARE_URL).apply()
+    }
+
+    /**
+     * متن واردشده (چند لینک، یا یک بلوک base64) را می‌خواند و به لیست اضافه می‌کند.
+     * تعداد کانفیگ‌های جدید را برمی‌گرداند.
+     */
+    fun addFromText(context: Context, text: String): Int {
+        val links = linksIn(text)
+        if (links.isEmpty()) return 0
+        val existing = items(context).associateBy { it.uri }.toMutableMap()
+        var added = 0
+        for (uri in links) {
+            if (existing.containsKey(uri)) continue
+            val item = describe(uri)
+            existing[uri] = item
+            added++
+            if (existing.size >= MAX_ITEMS) break
+        }
+        if (added > 0) save(context, existing.values.toList())
+        return added
+    }
+
+    /** بدنهٔ سابسکریپشن (متن خام یا base64) را می‌گیرد و کانفیگ‌هایش را اضافه می‌کند. */
+    fun addFromBody(context: Context, body: String): Int =
+        addFromText(context, decodeIfBase64(body))
+
+    fun removeAt(context: Context, uri: String) {
+        save(context, items(context).filter { it.uri != uri })
+    }
+
+    /** همهٔ لینک‌های کانفیگ موجود در یک متن. */
+    fun linksIn(text: String): List<String> {
+        val out = LinkedHashSet<String>()
+        for (match in linkRegex.findAll(text)) {
+            val link = match.value.trim().trimEnd(',', '.', ')', ']', '"', '\'')
+            if (link.isNotEmpty() && isUsable(link)) out.add(link)
+        }
+        return out.toList()
+    }
+
+    private fun isUsable(uri: String): Boolean = try {
+        val rest = uri.substringAfter("://")
+        rest.isNotBlank() && !rest.contains(' ')
+    } catch (_: Throwable) {
+        false
+    }
+
+    private fun describe(uri: String): Item {
+        val scheme = uri.substringBefore("://").lowercase()
+        var host = ""
+        var port = 0
+        var label = ""
+        try {
+            val main = uri.substringAfter("://").substringBefore('#').substringBefore('?')
+            if (scheme == "vmess") {
+                val json = decodeIfBase64(main.trim())
+                val obj = org.json.JSONObject(json)
+                host = obj.optString("add")
+                port = obj.optInt("port", 0)
+                label = obj.optString("ps")
+            } else {
+                val at = main.lastIndexOf('@')
+                if (at > 0) {
+                    val hostPort = main.substring(at + 1)
+                    host = hostPort.substringBeforeLast(':')
+                    port = hostPort.substringAfterLast(':', "").toIntOrNull() ?: 0
+                }
+            }
+            if (label.isBlank()) {
+                label = runCatching { URLDecoder.decode(uri.substringAfter('#', ""), "UTF-8") }.getOrDefault("")
+            }
+        } catch (_: Throwable) {
+        }
+        if (label.isBlank()) label = if (host.isNotBlank()) "$host:$port" else scheme
+        return Item(uri = uri, label = label, scheme = scheme, host = host, port = port)
+    }
+
+    private fun decodeIfBase64(body: String): String {
+        val raw = body.trim()
+        if (raw.isEmpty() || raw.contains("://")) return raw
+        val cleaned = raw.replace(Regex("\\s"), "").replace('-', '+').replace('_', '/')
+        val pad = cleaned.length % 4
+        if (pad == 1) return raw
+        val fixed = if (pad == 0) cleaned else cleaned + "=".repeat(4 - pad)
+        return try {
+            val text = String(Base64.decode(fixed, Base64.DEFAULT), Charsets.UTF_8)
+            if (text.contains("://")) text else raw
+        } catch (_: Throwable) {
+            raw
+        }
+    }
+}

@@ -72,7 +72,7 @@ import java.util.concurrent.atomic.AtomicReference
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        private const val APP_VERSION = "2.0.9.6"
+        private const val APP_VERSION = "2.0.9.7"
         private const val TELEGRAM_URL = "https://t.me/mhvpn_official"
         private const val GITHUB_LATEST_API = "https://api.github.com/repos/rahmaniimani09-wq/MH-VPN/releases/latest"
         private const val GITHUB_RELEASES_URL = "https://github.com/rahmaniimani09-wq/MH-VPN/releases"
@@ -2189,37 +2189,223 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /**
+     * بخش کانفیگ‌های شخصی — کاملاً جدا از موتورهای برنامه.
+     *
+     * کاربر کانفیگ خودش را وارد یا ایمپورت می‌کند و فقط با همان وصل می‌شود؛ هیچ‌کدام از
+     * این کانفیگ‌ها به لیست سرورهای موتورهای اصلی اضافه نمی‌شود.
+     */
     private fun showPersonalSubscriptionDialog() {
-        val subUrl = SubscriptionFeed.getUrl(this)
-        val subCount = SubscriptionFeed.cachedCount(this)
-        val status = when {
-            subUrl.isBlank() -> "لینک سابسکریپشن خودت را اضافه کن؛ سرورهای آن اول از همه برای اتصال امتحان می‌شوند"
-            subCount > 0 -> "🟢 $subCount سرور از سابسکریپشن • اولویت اتصال"
-            else -> "🟠 لینک ذخیره شده ولی هنوز سروری دریافت نشده"
+        val items = PersonalConfigs.items(this)
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val scroll = ScrollView(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(18), dp(20), dp(18), dp(16))
+            background = roundedBg(Color.parseColor("#131B2E"), 24, Color.parseColor("#334155"))
+        }
+
+        root.addView(TextView(this).apply {
+            text = "🎯 کانفیگ‌های شخصی من"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(6))
+        })
+        root.addView(TextView(this).apply {
+            text = "این بخش جدا از موتورهای برنامه است. هر کانفیگی که اینجا اضافه کنی فقط با همان وصل می‌شوی و روی سرورها یا هسته‌های اصلی اثری ندارد."
+            textSize = 11.8f
+            setTextColor(Color.parseColor("#94A3B8"))
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(14))
+        })
+
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun actionButton(label: String, bg: Int, onClick: () -> Unit) = TextView(this).apply {
+            text = label
+            textSize = 12.5f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            background = roundedBg(bg, 12)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            setOnClickListener {
+                dialog.dismiss()
+                onClick()
+            }
+        }
+
+        row.addView(actionButton("افزودن کانفیگ", Color.parseColor("#10B981")) { showAddPersonalConfigDialog() })
+        row.addView(actionButton("ایمپورت از لینک", Color.parseColor("#0284C7")) { showImportPersonalLinkDialog() })
+        root.addView(row)
+
+        root.addView(TextView(this).apply {
+            text = if (items.isEmpty()) "هنوز کانفیگی اضافه نکرده‌ای." else "کانفیگ‌های تو (${items.size}) — برای اتصال روی هر کدام بزن"
+            textSize = 12.2f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(dp(2), dp(16), dp(2), dp(8))
+        })
+
+        for (item in items) {
+            root.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = roundedBg(Color.parseColor("#1B253B"), 14, Color.parseColor("#2E3B55"))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+
+                addView(TextView(this@MainActivity).apply {
+                    text = item.label
+                    textSize = 13.5f
+                    setTextColor(Color.WHITE)
+                    typeface = Typeface.DEFAULT_BOLD
+                    maxLines = 1
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = "${item.scheme.uppercase()} • ${item.host.ifBlank { "?" }}:${item.port}".let {
+                        if (item.host.isBlank()) "${item.scheme.uppercase()} • کانفیگ شخصی" else it
+                    }
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    setPadding(0, dp(3), 0, 0)
+                })
+
+                setOnClickListener {
+                    dialog.dismiss()
+                    connectPersonal(item)
+                }
+                setOnLongClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("حذف کانفیگ")
+                        .setMessage("«${item.label}» حذف شود؟")
+                        .setPositiveButton("حذف") { _, _ ->
+                            PersonalConfigs.removeAt(this@MainActivity, item.uri)
+                            Toast.makeText(this@MainActivity, "کانفیگ حذف شد", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("انصراف", null)
+                        .show()
+                    true
+                }
+            })
+        }
+
+        root.addView(TextView(this).apply {
+            text = "بستن"
+            textSize = 13.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, dp(2))
+            setOnClickListener { dialog.dismiss() }
+        })
+
+        scroll.addView(root)
+        dialog.setContentView(scroll)
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.92).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        dialog.show()
+    }
+
+    /** افزودن دستی کانفیگ: چند لینک یا کل فایل کانفیگ. */
+    private fun showAddPersonalConfigDialog() {
+        val input = EditText(this).apply {
+            hint = "vless://...\nvmess://...\nss://..."
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 5
+            gravity = Gravity.TOP or Gravity.START
+            textDirection = View.TEXT_DIRECTION_LTR
         }
         AlertDialog.Builder(this)
-            .setTitle("🎯 سابسکریپشن شخصی")
-            .setMessage(status)
-            .setPositiveButton(if (subUrl.isBlank()) "افزودن لینک" else "ویرایش لینک") { _, _ ->
-                showSubscriptionDialog()
+            .setTitle("افزودن کانفیگ شخصی")
+            .setMessage("یک یا چند لینک کانفیگ را بچسبان (vless / vmess / trojan / ss / hysteria2 / tuic).")
+            .setView(input)
+            .setPositiveButton("افزودن") { _, _ ->
+                val added = PersonalConfigs.addFromText(this, input.text.toString())
+                val msg = if (added > 0) "$added کانفیگ اضافه شد ✓" else "کانفیگ معتبری پیدا نشد"
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                showPersonalSubscriptionDialog()
             }
-            .setNeutralButton("بروزرسانی سرورها") { _, _ ->
-                if (SubscriptionFeed.getUrl(this).isBlank()) {
-                    Toast.makeText(this, "اول لینک سابسکریپشن را وارد کن.", Toast.LENGTH_SHORT).show()
-                    return@setNeutralButton
+            .setNegativeButton("انصراف", null)
+            .show()
+    }
+
+    /** ایمپورت گروهی از یک لینک (سابسکریپشن شخصی یا کانفیگ‌های عمومی). */
+    private fun showImportPersonalLinkDialog() {
+        val current = PersonalConfigs.getShareUrl(this)
+        val input = EditText(this).apply {
+            hint = "https://example.com/sub"
+            setText(current)
+            inputType = InputType.TYPE_TEXT_VARIATION_URI
+        }
+        AlertDialog.Builder(this)
+            .setTitle("ایمپورت کانفیگ از لینک")
+            .setMessage("لینک سابسکریپشن یا فایل کانفیگ را وارد کن; فقط کانفیگ‌ها به بخش شخصی اضافه می‌شوند.")
+            .setView(input)
+            .setPositiveButton("دریافت") { _, _ ->
+                val url = input.text.toString().trim()
+                if (url.isBlank()) {
+                    Toast.makeText(this, "لینک خالی است", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
                 }
-                Toast.makeText(this, "در حال دریافت سرورها...", Toast.LENGTH_SHORT).show()
+                PersonalConfigs.setShareUrl(this, url)
+                Toast.makeText(this, "در حال دریافت کانفیگ‌ها...", Toast.LENGTH_SHORT).show()
                 bgExecutor.execute {
-                    val count = SubscriptionFeed.refresh(this)
+                    var added = 0
+                    try {
+                        val client = okhttp3.OkHttpClient.Builder()
+                            .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                            .callTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                            .followRedirects(true)
+                            .build()
+                        val req = okhttp3.Request.Builder()
+                            .url(url)
+                            .header("User-Agent", "MH-VPN/2.0.9")
+                            .build()
+                        client.newCall(req).execute().use { resp ->
+                            if (resp.isSuccessful) {
+                                added = PersonalConfigs.addFromBody(this, resp.body?.string().orEmpty())
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    }
+                    val finalAdded = added
                     mainHandler.post {
-                        val msg = if (count > 0) "$count سرور از سابسکریپشن ذخیره شد ✓"
-                        else "دریافت سابسکریپشن ناموفق بود؛ لینک را بررسی کن"
+                        val msg = if (finalAdded > 0) "$finalAdded کانفیگ اضافه شد ✓" else "دریافت ناموفق بود یا کانفیگی نداشت"
                         Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                        showPersonalSubscriptionDialog()
                     }
                 }
             }
-            .setNegativeButton("بستن", null)
+            .setNeutralButton("حذف همه") { _, _ ->
+                PersonalConfigs.clear(this)
+                Toast.makeText(this, "همهٔ کانفیگ‌های شخصی حذف شد", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("انصراف", null)
             .show()
+    }
+
+    /** اتصال با یک کانفیگ شخصی انتخاب‌شده؛ مسیر جدا از موتورها. */
+    private fun connectPersonal(item: PersonalConfigs.Item) {
+        val prep = VpnService.prepare(this)
+        if (prep != null) {
+            Toast.makeText(this, "اول اجازهٔ VPN را بده و دوباره روی کانفیگ بزن.", Toast.LENGTH_LONG).show()
+            vpnPermissionLauncher.launch(prep)
+            return
+        }
+        val intent = Intent(this, MhVpnService::class.java).apply {
+            action = MhVpnService.ACTION_CONNECT_PERSONAL
+            putExtra(MhVpnService.EXTRA_PERSONAL_URI, item.uri)
+            putExtra(MhVpnService.EXTRA_PERSONAL_LABEL, item.label)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+        Toast.makeText(this, "اتصال با: ${item.label}", Toast.LENGTH_SHORT).show()
     }
 
     private fun fragLabel(mode: Int): String = when (mode) {
