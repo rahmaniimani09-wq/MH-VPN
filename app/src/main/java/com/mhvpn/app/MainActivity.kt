@@ -109,11 +109,21 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            sendServiceAction(MhVpnService.ACTION_CONNECT)
+            val pending = pendingPersonal
+            pendingPersonal = null
+            if (pending != null) {
+                connectPersonal(pending)
+            } else {
+                sendServiceAction(MhVpnService.ACTION_CONNECT)
+            }
         } else {
+            pendingPersonal = null
             Toast.makeText(this, "اجازه ایجاد اتصال VPN داده نشد.", Toast.LENGTH_SHORT).show()
         }
     }
+
+    /** کانفیگ شخصی‌ای که منتظر اجازهٔ VPN است. */
+    private var pendingPersonal: PersonalConfigs.Item? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -2270,9 +2280,8 @@ class MainActivity : AppCompatActivity() {
                     maxLines = 1
                 })
                 addView(TextView(this@MainActivity).apply {
-                    text = "${item.scheme.uppercase()} • ${item.host.ifBlank { "?" }}:${item.port}".let {
-                        if (item.host.isBlank()) "${item.scheme.uppercase()} • کانفیگ شخصی" else it
-                    }
+                    val where = if (item.host.isBlank()) "کانفیگ شخصی" else item.host + ":" + item.port
+                    text = item.scheme.uppercase() + " • " + where
                     textSize = 11f
                     setTextColor(Color.parseColor("#94A3B8"))
                     setPadding(0, dp(3), 0, 0)
@@ -2395,7 +2404,7 @@ class MainActivity : AppCompatActivity() {
     private fun connectPersonal(item: PersonalConfigs.Item) {
         val prep = VpnService.prepare(this)
         if (prep != null) {
-            Toast.makeText(this, "اول اجازهٔ VPN را بده و دوباره روی کانفیگ بزن.", Toast.LENGTH_LONG).show()
+            pendingPersonal = item
             vpnPermissionLauncher.launch(prep)
             return
         }

@@ -29,6 +29,7 @@ object AutoConfigHarvester {
     // مخازن اصلی گیت‌هاب (تفکیک‌شده و پرسرعت) + ربات و باران وی‌پی‌ان
     private val tier1GeneralFeeds = listOf(
         "https://raw.githubusercontent.com/MMDMORGAN/MMD-LIST/refs/heads/main/mmdlist",
+        "https://raw.githubusercontent.com/mcodersir/DicodeConfigChecker/refs/heads/main/sub.txt",
         "https://cdn.jsdelivr.net/gh/MohammadBahemmat/V2ray-Collector@main/Tested.txt",
         "https://cdn.jsdelivr.net/gh/rzashakeri/v2ray-configs@main/configs/vless.txt",
         "https://cdn.jsdelivr.net/gh/SoliSpirit/v2ray-configs@main/Protocols/vless.txt",

@@ -112,8 +112,8 @@ class MhVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CONNECT_PERSONAL -> {
-                val uri = intent.getStringExtra(EXTRA_PERSONAL_URI).orEmpty()
-                val label = intent.getStringExtra(EXTRA_PERSONAL_LABEL).orEmpty()
+                val uri = intent?.getStringExtra(EXTRA_PERSONAL_URI).orEmpty()
+                val label = intent?.getStringExtra(EXTRA_PERSONAL_LABEL).orEmpty()
                 FreeOfficialCores.isAborted = true
                 workerExecutor.execute {
                     disconnectInternal(stopSelfAfter = false)
