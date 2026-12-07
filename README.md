@@ -17,3 +17,7 @@
 - `app/src/main/java/com/mhvpn/app/FirefoxVpnEngine.kt` — مدیریت هسته `libarmanvpn.so` و احراز هویت موزیلا
 - `app/src/main/java/com/mhvpn/app/NetworkSmartAnalyzer.kt` — تست هوشمند شبکه و انتخاب خودکار بهترین موتور
 - `.github/workflows/` — اسکریپت‌های کامپایل هسته‌ها و ساخت خودکار نسخه Release APK
+
+
+## مجوز
+این پروژه تحت مجوز **GNU Affero General Public License v3.0** منتشر می‌شود (فایل `LICENSE`). شرط‌های انتساب تکمیلی طبق بند ۷ همین مجوز در فایل `NOTICE` آمده‌اند.

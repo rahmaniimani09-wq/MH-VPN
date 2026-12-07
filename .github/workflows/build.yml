@@ -1,4 +1,4 @@
-name: Build MH VPN v2.0.9.8
+name: Build MH VPN v2.0.9.9
 
 on:
   push:
@@ -266,24 +266,26 @@ jobs:
 
       - name: Rename Release APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.0.9.8.apk
+          cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.0.9.9.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MH-VPN-v2.0.9.8
-          path: MH-VPN-v2.0.9.8.apk
+          name: MH-VPN-v2.0.9.9
+          path: MH-VPN-v2.0.9.9.apk
 
-      - name: Publish GitHub Release v2.0.9.8
+      - name: Publish GitHub Release v2.0.9.9
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.9.8
-          name: MH VPN v2.0.9.8
+          tag_name: v2.0.9.9
+          name: MH VPN v2.0.9.9
           body: |
-            - دریافت تازهٔ فیدها در اتصال‌های خودکار Xray و Sing-box؛ سرورهای ذخیره‌شده فقط fallback هستند و سرورهای بی‌پاسخ موقتاً کنار گذاشته می‌شوند
-            - مدیریت کانفیگ شخصی: همگام‌سازی اشتراک، نمایش وضعیت، پینگ TCP کانفیگ‌های TCP و پینگ گروهی
-            - حفظ استقلال کامل کانفیگ‌های شخصی از موتورهای اصلی
-            - نسخه 2.0.9.8 • نصب مستقیم روی نسخه قبلی با کلید امضای دائمی
-          files: MH-VPN-v2.0.9.8.apk
+            - کانفیگ شخصی فقط با همان کانفیگ انتخابی وصل می‌شود؛ تغییر شبکه یا «سرور بعدی» آن را به موتورهای اصلی سوییچ نمی‌کند
+            - اتصال کانفیگ شخصی فقط پس از تأیید عبور داده از داخل تونل «متصل» اعلام می‌شود
+            - تغییر شبکه فقط پس از پایداری ۶ ثانیه‌ای اتصال را تازه می‌کند؛ قطع و وصل‌های مکرر کاهش یافته‌اند
+            - سرورهای بی‌پاسخ زودتر کنار گذاشته می‌شوند
+            - مجوز برنامه: GNU AGPL v3 (فایل LICENSE و NOTICE)
+            - نسخه 2.0.9.9 • نصب مستقیم روی نسخه قبلی با کلید امضای دائمی
+          files: MH-VPN-v2.0.9.9.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

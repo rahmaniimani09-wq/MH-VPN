@@ -44,6 +44,8 @@ class MhVpnService : VpnService() {
         private const val TUN_MTU = 1280
         private const val TUN_IPV4 = "10.10.14.1"
         private const val TUN_IPV4_PREFIX = 30
+        /** تغییر شبکه فقط وقتی پذیرفته می‌شود که حداقل این مدت پایدار بماند. */
+        private const val NET_CHANGE_DEBOUNCE_MS = 6000L
 
         const val STATE_DISCONNECTED = 0
         const val STATE_CONNECTING = 1
@@ -99,6 +101,9 @@ class MhVpnService : VpnService() {
     @Volatile private var watchdogChecking = false
     @Volatile private var activeEngineMode = 0
     @Volatile private var currentSocksPort = -1
+    /** کانفیگ شخصی فعال؛ تازه‌سازی اتصال همین کانفیگ را دوباره بالا می‌آورد. */
+    @Volatile private var personalUri = ""
+    @Volatile private var personalLabel = ""
 
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var lastUnderlyingNetType: String? = null
@@ -110,6 +115,11 @@ class MhVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null) {
+            // راه‌اندازی دوباره توسط سیستم بعد از مرگ پروسه: هیچ اتصالی بدون درخواست کاربر شروع نمی‌شود.
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_CONNECT_PERSONAL -> {
                 val uri = intent?.getStringExtra(EXTRA_PERSONAL_URI).orEmpty()
@@ -127,13 +137,18 @@ class MhVpnService : VpnService() {
                 }
             }
             ACTION_SWITCH_SERVER -> {
+                if (activeEngineMode == PERSONAL_ENGINE_MODE) {
+                    // کانفیگ شخصی سرور جایگزین ندارد؛ وصل شدن به موتور اصلی ممنوع است.
+                    appendLog("ℹ کانفیگ شخصی سرور جایگزین ندارد؛ همان کانفیگ فعال می‌ماند.")
+                    return START_STICKY
+                }
                 FreeOfficialCores.isAborted = true
                 workerExecutor.execute {
                     disconnectInternal(stopSelfAfter = false)
                     connectInternal(forceNextServer = true)
                 }
             }
-            ACTION_CONNECT, null -> {
+            ACTION_CONNECT -> {
                 if (currentState == STATE_CONNECTING || currentState == STATE_CONNECTED) {
                     notifyUi()
                     return START_STICKY
@@ -167,6 +182,8 @@ class MhVpnService : VpnService() {
         activeEngineModePublic = PERSONAL_ENGINE_MODE
         activeEngineLabel = "کانفیگ شخصی"
         activeServerLabel = label.ifBlank { "کانفیگ شخصی" }
+        personalUri = uri
+        personalLabel = label
 
         startForeground(NOTIF_ID, buildNotification("در حال اتصال (کانفیگ شخصی)..."))
         notifyUi()
@@ -208,8 +225,14 @@ class MhVpnService : VpnService() {
         currentState = STATE_CONNECTED
         connectedSinceMs = System.currentTimeMillis()
 
-        val measured = activeHttpProbeThroughSocks(port, 4000)
-        livePingMs = if (measured > 0) measured else 60L
+        // کانفیگ شخصی فقط وقتی «متصل» گزارش می‌شود که واقعاً از داخل تونل جواب بدهد.
+        val measured = activeHttpProbeThroughSocks(port, 6000)
+        if (measured <= 0) {
+            appendLog("✕ کانفیگ شخصی از داخل تونل جواب نداد؛ کانفیگ را بررسی کن.")
+            disconnectInternal(stopSelfAfter = true)
+            return
+        }
+        livePingMs = measured
         FreeOfficialCores.lastMeasuredPingMs = livePingMs
 
         startForeground(NOTIF_ID, buildNotification("متصل به $activeServerLabel"))
@@ -509,14 +532,15 @@ class MhVpnService : VpnService() {
                 notifyUi()
 
                 val netTs = pendingNetChangeAtMs
-                if (netTs > 0L && System.currentTimeMillis() - netTs >= 4000L) {
+                if (netTs > 0L && System.currentTimeMillis() - netTs >= NET_CHANGE_DEBOUNCE_MS) {
                     pendingNetChangeAtMs = 0L
-                    appendLog("🔄 تغییر شبکه تشخیص داده شد؛ تازه‌سازی اتصال...")
-                    workerExecutor.execute {
-                        if (currentState == STATE_CONNECTED) {
-                            disconnectInternal(stopSelfAfter = false)
-                            connectInternal(forceNextServer = false)
-                        }
+                    val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    val nowType = cm?.let { computeUnderlyingNetworkType(it) }
+                    // فقط اگر شبکهٔ زیرین واقعاً و پایدار عوض شده باشد، اتصال تازه می‌شود.
+                    if (nowType != null && nowType != lastUnderlyingNetType) {
+                        lastUnderlyingNetType = nowType
+                        appendLog("🔄 تغییر شبکه تشخیص داده شد؛ تازه‌سازی اتصال...")
+                        workerExecutor.execute { reconnectCurrent() }
                     }
                     return@scheduleAtFixedRate
                 }
@@ -544,7 +568,7 @@ class MhVpnService : VpnService() {
                                         livePingMs = probeMs
                                     } else {
                                         consecutiveProbeFailures++
-                                        if (consecutiveProbeFailures >= 2 && currentState == STATE_CONNECTED) {
+                                        if (consecutiveProbeFailures >= 3 && currentState == STATE_CONNECTED) {
                                             consecutiveProbeFailures = 0
                                             appendLog("⚠ توقف عبور دیتا تشخیص داده شد؛ سوئیچ خودکار به سرور سریع بعدی...")
                                             workerExecutor.execute {
@@ -605,10 +629,18 @@ class MhVpnService : VpnService() {
     private fun checkNetChange(cm: ConnectivityManager) {
         if (currentState != STATE_CONNECTED) return
         val netType = computeUnderlyingNetworkType(cm) ?: return
-        if (lastUnderlyingNetType != null && netType != lastUnderlyingNetType) {
-            lastUnderlyingNetType = netType
+        if (lastUnderlyingNetType != null && netType != lastUnderlyingNetType && pendingNetChangeAtMs == 0L) {
             pendingNetChangeAtMs = System.currentTimeMillis()
         }
+    }
+
+    /** تازه‌سازی اتصال فعلی روی همان حالت: کانفیگ شخصی همان کانفیگ می‌ماند و به موتورهای اصلی نمی‌رود. */
+    private fun reconnectCurrent() {
+        if (currentState != STATE_CONNECTED) return
+        val personal = activeEngineMode == PERSONAL_ENGINE_MODE
+        disconnectInternal(stopSelfAfter = false)
+        if (personal) connectPersonalInternal(personalUri, personalLabel)
+        else connectInternal(forceNextServer = false)
     }
 
     private fun computeUnderlyingNetworkType(cm: ConnectivityManager): String? {

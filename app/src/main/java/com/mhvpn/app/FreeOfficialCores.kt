@@ -87,17 +87,13 @@ object FreeOfficialCores {
                     activeSocksPort = socksPort
                     activeHttpPort = -1
                 }
-                val probe = try {
-                    SingBoxEngine.measureRealSpeedThroughSocks(socksPort)
-                } catch (_: Throwable) {
-                    null
-                }
-                if (probe != null && probe.ok) {
+                val probeMs = SingBoxEngine.tlsHandshakeThroughSocks(socksPort, "www.gstatic.com", 4000)
+                if (probeMs > 0) {
                     synchronized(coreLock) {
-                        lastMeasuredPingMs = probe.realPingMs.coerceAtLeast(1L)
+                        lastMeasuredPingMs = probeMs.coerceAtLeast(1L)
                         activeServerCountry = "🎯 کانفیگ شخصی"
                     }
-                    onLog("✓ کانفیگ شخصی وصل شد (${probe.realPingMs}ms)")
+                    onLog("✓ کانفیگ شخصی وصل شد (${probeMs}ms)")
                     return socksPort
                 }
                 onLog("⚠ کانفیگ شخصی با sing-box عبور دیتا نداشت؛ تلاش با Xray...")
@@ -589,6 +585,11 @@ object FreeOfficialCores {
                 return -1
             }
 
+            // دروازهٔ سریع: سرور مرده در حدود ۲.۵ ثانیه کنار می‌رود و معطل تست کامل نمی‌شود.
+            if (SingBoxEngine.tlsHandshakeThroughSocks(socksPort, "www.gstatic.com", 2500) < 0) {
+                stopAll()
+                return -1
+            }
             // تست واقعی سرعت و پینگ از داخل SOCKS5
             val realProbe = SingBoxEngine.measureRealSpeedThroughSocks(socksPort)
             if (realProbe.ok && !isAborted) {

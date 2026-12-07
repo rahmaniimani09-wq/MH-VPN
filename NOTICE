@@ -1,0 +1,22 @@
+MH VPN
+Copyright (C) 2026 MH VPN
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License version 3, as published by
+the Free Software Foundation. See the LICENSE file.
+
+Additional terms (GNU AGPL v3, section 7(b)):
+
+Every copy, fork, modified version or redistribution of this work must:
+
+1. keep the copyright and license notices intact;
+2. credit "MH VPN" as the original work and link to
+   https://github.com/rahmaniimani09-wq/MH-VPN in its README and in its
+   About screen;
+3. clearly state which parts were changed and when;
+4. make the complete corresponding source code available under the same
+   license, as section 13 of the AGPL requires for network use.
+
+Third-party components keep their own licenses. The bundled sing-box binary
+(GPL-3.0), Xray-core (MPL-2.0) and the libraries listed in the Gradle files
+are separate programs and are not relicensed by this notice.

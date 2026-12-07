@@ -72,7 +72,7 @@ import java.util.concurrent.atomic.AtomicReference
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        private const val APP_VERSION = "2.0.9.8"
+        private const val APP_VERSION = "2.0.9.9"
         private const val TELEGRAM_URL = "https://t.me/mhvpn_official"
         private const val GITHUB_LATEST_API = "https://api.github.com/repos/rahmaniimani09-wq/MH-VPN/releases/latest"
         private const val GITHUB_RELEASES_URL = "https://github.com/rahmaniimani09-wq/MH-VPN/releases"
@@ -2439,7 +2439,7 @@ class MainActivity : AppCompatActivity() {
                     .build()
                 val req = okhttp3.Request.Builder()
                     .url(cleanUrl)
-                    .header("User-Agent", "MH-VPN/2.0.9.8")
+                    .header("User-Agent", "MH-VPN/2.0.9.9")
                     .build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) -1
@@ -2556,7 +2556,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         card.addView(TextView(this).apply {
-            text = "نسخه فعلی: $APP_VERSION\nچندموتوره پرسرعت (Aether WARP • Psiphon • WARP • Argo • Lantern • Firefox • DNSTT)"
+            text = "نسخه فعلی: $APP_VERSION\nچندموتوره پرسرعت (Aether WARP • Psiphon • WARP • Argo • Lantern • Firefox • DNSTT)\nمجوز: GNU AGPL v3 • © MH VPN"
             textSize = 12.2f
             setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
