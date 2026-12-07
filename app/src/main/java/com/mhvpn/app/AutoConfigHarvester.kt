@@ -1,5 +1,6 @@
 package com.mhvpn.app
 
+import android.content.Context
 import android.util.Base64
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -89,24 +90,73 @@ object AutoConfigHarvester {
         RegexOption.IGNORE_CASE
     )
 
-    private const val CACHE_TTL_MS = 10 * 60 * 1000L
-    private const val DEAD_TTL_MS = 12 * 60 * 1000L
+    private const val CACHE_TTL_MS = 4 * 60 * 1000L
+    private const val DEAD_TTL_MS = 3 * 60 * 1000L
+
+    private const val PREFS = "mh_vpn_harvest_state_v1"
+    private const val KEY_DEAD = "dead"
 
     private val cachedByMode = ConcurrentHashMap<String, Pair<Long, List<ServerCandidate>>>()
     private val deadEndpoints = ConcurrentHashMap<String, Long>()
+    private val deadLoadLock = Any()
+    @Volatile private var deadStateLoaded = false
 
     @Volatile var lastHarvestedList: List<ServerCandidate> = emptyList()
     @Volatile var pinnedServer: ServerCandidate? = null
 
-    fun markDead(candidate: ServerCandidate) {
+    /**
+     * سرورهای مرده را روی دستگاه نگه می‌دارد تا بعد از بستن برنامه هم دوباره امتحان نشوند.
+     * کلید: host:port|timestamp
+     */
+    private fun loadDeadFromDisk(context: Context) {
+        if (deadStateLoaded) return
+        synchronized(deadLoadLock) {
+            if (deadStateLoaded) return
+            val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_DEAD, "").orEmpty()
+            val now = System.currentTimeMillis()
+            for (line in raw.lines()) {
+                val sep = line.lastIndexOf('|')
+                if (sep <= 0) continue
+                val key = line.substring(0, sep)
+                val ts = line.substring(sep + 1).toLongOrNull() ?: continue
+                if (now - ts <= DEAD_TTL_MS) deadEndpoints[key] = ts
+            }
+            deadStateLoaded = true
+        }
+    }
+
+    private fun saveDeadToDisk(context: Context) {
+        val now = System.currentTimeMillis()
+        val lines = deadEndpoints.entries
+            .filter { now - it.value <= DEAD_TTL_MS }
+            .map { "${it.key}|${it.value}" }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_DEAD, lines.joinToString("\n"))
+            .apply()
+    }
+
+    fun markDead(candidate: ServerCandidate, context: Context? = null) {
         deadEndpoints["${candidate.host}:${candidate.port}"] = System.currentTimeMillis()
+        if (context != null) runCatching { saveDeadToDisk(context) }
     }
 
-    fun clearDeadList() {
+    fun clearDeadList(context: Context? = null) {
         deadEndpoints.clear()
+        if (context != null) {
+            deadStateLoaded = true
+            context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(KEY_DEAD)
+                .apply()
+        }
     }
 
-    fun isDead(candidate: ServerCandidate): Boolean {
+    fun markAlive(candidate: ServerCandidate, context: Context? = null) {
+        deadEndpoints.remove("${candidate.host}:${candidate.port}")
+        if (context != null) runCatching { saveDeadToDisk(context) }
+    }
+
+    fun isDead(candidate: ServerCandidate, context: Context? = null): Boolean {
+        if (context != null) loadDeadFromDisk(context)
         val key = "${candidate.host}:${candidate.port}"
         val ts = deadEndpoints[key] ?: return false
         if (System.currentTimeMillis() - ts > DEAD_TTL_MS) {
@@ -114,6 +164,26 @@ object AutoConfigHarvester {
             return false
         }
         return true
+    }
+
+    fun pingCandidate(
+        candidate: ServerCandidate,
+        context: Context? = null,
+        timeoutMs: Int = 1000
+    ): ServerCandidate? {
+        if (candidate.protocolType == "hysteria2" || candidate.protocolType == "tuic") {
+            return candidate.copy(pingMs = 110L)
+        }
+        return try {
+            val start = System.currentTimeMillis()
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(candidate.host, candidate.port), timeoutMs)
+            }
+            candidate.copy(pingMs = (System.currentTimeMillis() - start).coerceAtLeast(1L))
+        } catch (_: Throwable) {
+            markDead(candidate, context)
+            null
+        }
     }
 
     private fun isLoopbackHost(host: String): Boolean {
@@ -136,15 +206,29 @@ object AutoConfigHarvester {
         return harvestAndRankInternal(preferredCountry, filterMode, forceRefresh, onProgress)
     }
 
-    private fun harvestAndRankInternal(
+    /** نسخهٔ آگاه از context: مرده‌ها روی دستگاه ذخیره می‌شوند تا در اجرای بعدی هم کنار بروند. */
+    fun harvestAndRankServers(
+        context: Context,
         preferredCountry: String = "",
         filterMode: String = "ALL",
         forceRefresh: Boolean = false,
         onProgress: (String) -> Unit
     ): List<ServerCandidate> {
+        loadDeadFromDisk(context)
+        return harvestAndRankInternal(preferredCountry, filterMode, forceRefresh, onProgress, context)
+    }
+
+    private fun harvestAndRankInternal(
+        preferredCountry: String = "",
+        filterMode: String = "ALL",
+        forceRefresh: Boolean = false,
+        onProgress: (String) -> Unit,
+        context: Context? = null
+    ): List<ServerCandidate> {
         if (!forceRefresh) {
             pinnedServer?.let { pinned ->
-                if (preferredCountry.isBlank() || preferredCountry == "ALL" || pinned.country.contains(preferredCountry)) {
+                if (!isDead(pinned) &&
+                    (preferredCountry.isBlank() || preferredCountry == "ALL" || pinned.country.contains(preferredCountry))) {
                     val others = lastHarvestedList.filter { it.id != pinned.id && !isDead(it) }
                     return listOf(pinned) + others
                 }
@@ -161,7 +245,8 @@ object AutoConfigHarvester {
                 }
             }
         } else {
-            deadEndpoints.clear()
+            // اگر دریافت تازه شکست خورد، کش قدیمی نباید در تلاش بعدی دوباره جلو بیفتد.
+            cachedByMode.remove(cacheKey)
         }
 
         val baseFeeds = when (filterMode) {
@@ -183,7 +268,10 @@ object AutoConfigHarvester {
             progressMsg = "دریافت هم‌زمان از مخازن پرسرعت و کانال‌های فعال..."
         )
 
-        if (rawLinks.isEmpty() || FreeOfficialCores.isAborted) return emptyList()
+        if (rawLinks.isEmpty() || FreeOfficialCores.isAborted) {
+            if (forceRefresh && !FreeOfficialCores.isAborted) lastHarvestedList = emptyList()
+            return emptyList()
+        }
         onProgress("پینگ موازی ${rawLinks.size} سرور کشف‌شده...")
 
         val pool = Executors.newFixedThreadPool(28)
@@ -202,15 +290,17 @@ object AutoConfigHarvester {
         for (f in futures) {
             if (FreeOfficialCores.isAborted) break
             val remaining = pingDeadline - System.currentTimeMillis()
-            if (remaining <= 0L && healthy.size >= 10) break
+            if (remaining <= 0L) break
             try {
-                val cand = f.get(remaining.coerceIn(80L, 1400L), TimeUnit.MILLISECONDS) ?: continue
+                val cand = f.get(remaining.coerceAtMost(1400L), TimeUnit.MILLISECONDS) ?: continue
                 if (isDead(cand)) continue
                 val epKey = "${cand.host}:${cand.port}"
                 if (seenEndpoints.add(epKey)) healthy.add(cand)
             } catch (_: Throwable) { }
         }
         try { pool.shutdownNow() } catch (_: Throwable) { }
+        try { pool.awaitTermination(1200L, TimeUnit.MILLISECONDS) } catch (_: Throwable) { }
+        if (context != null) runCatching { saveDeadToDisk(context) }
 
         val sorted = if (filterMode == "SINGBOX") {
             healthy.sortedWith(compareBy<ServerCandidate> {
@@ -220,7 +310,8 @@ object AutoConfigHarvester {
             healthy.filter { it.protocolType != "hysteria2" && it.protocolType != "tuic" }.sortedBy { it.pingMs }
         }
 
-        if (sorted.isNotEmpty()) lastHarvestedList = sorted.take(50)
+        // در دریافت تازه، فهرست نمایشی هم باید جایگزین شود؛ نتیجهٔ خالی نباید سرورهای قدیمی را نگه دارد.
+        lastHarvestedList = sorted.take(50)
 
         var result = sorted
         if (filterMode == "REALITY") {
@@ -236,7 +327,15 @@ object AutoConfigHarvester {
             if (c.isNotEmpty()) result = c
         }
 
-        val finalList = result.take(35)
+        // تنوع: اگر همیشه فقط سریع‌ترین‌ها اول امتحان شوند، هر بار همان چند سرور قدیمی
+        // انتخاب می‌شوند. نیمهٔ بهتر لیست را تصادفی می‌کنیم تا هر اتصال سرورهای تازه‌تری
+        // ببیند، ولی کیفیت (پینگ پایین) حفظ شود.
+        val finalList = if (result.size > 12) {
+            val half = result.size / 2
+            (result.take(half).shuffled() + result.drop(half)).take(35)
+        } else {
+            result.take(35)
+        }
         if (finalList.isNotEmpty()) {
             cachedByMode[cacheKey] = System.currentTimeMillis() to finalList
         }
@@ -265,7 +364,7 @@ object AutoConfigHarvester {
                 try {
                     val req = Request.Builder()
                         .url(url)
-                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) MH-VPN/2.0.9")
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) MH-VPN/2.0.9.8")
                         .build()
                     client.newCall(req).execute().use { resp ->
                         val body = resp.body?.string()?.trim().orEmpty()
@@ -429,16 +528,7 @@ object AutoConfigHarvester {
     private fun parseAndTcpPing(uriStr: String, index: Int): ServerCandidate? {
         val cand = parseCandidateOnly(uriStr, index) ?: return null
         if (isDead(cand)) return null
-        if (cand.protocolType == "hysteria2" || cand.protocolType == "tuic") {
-            return cand.copy(pingMs = 110L)
-        }
-        return try {
-            val start = System.currentTimeMillis()
-            Socket().use { s -> s.connect(InetSocketAddress(cand.host, cand.port), 1000) }
-            cand.copy(pingMs = (System.currentTimeMillis() - start).coerceAtLeast(1L))
-        } catch (_: Throwable) {
-            null
-        }
+        return pingCandidate(cand)
     }
 
     private fun detectCountryFromTag(tag: String): String {

@@ -24,6 +24,8 @@ object FreeOfficialCores {
     private const val FAST_CACHE_PREFS = "mh_vpn_fast_cache_v209"
     private const val DNSTT_PREFS = "mh_vpn_dnstt_prefs"
     private const val MAX_SAVED_POOL = 5
+    /** عمر سرور برندهٔ ذخیره‌شده؛ بعد از این مدت دیگر اول امتحان نمی‌شود. */
+    private const val SAVED_POOL_TTL_MS = 3 * 60 * 60 * 1000L
 
     private val coreLock = Any()
     @Volatile private var activeController: Any? = null
@@ -224,49 +226,62 @@ object FreeOfficialCores {
         val prefs = context.getSharedPreferences(FAST_CACHE_PREFS, Context.MODE_PRIVATE)
         val poolPrefKey = "pool_SINGBOX_$regionKey"
 
-        AutoConfigHarvester.pinnedServer?.let { pinned ->
-            if (!isAborted && SingBoxConfigBuilder.isSupportedUri(pinned.rawUri)) {
-                onLog("🚀 تست مستقیم روی سرور انتخابی: ${pinned.country}...")
-                val port = trySingleSingBoxCandidate(context, pinned, prefs, poolPrefKey, strictSpeed = false, onLog = onLog)
-                if (port > 0) return port
-            }
-        }
-
         if (!forceNextServer) {
-            val savedUris = loadSavedPool(prefs, poolPrefKey).take(2)
-            for ((idx, uri) in savedUris.withIndex()) {
-                if (isAborted) return -1
-                val cand = AutoConfigHarvester.parseCandidateOnly(uri, 950 + idx) ?: continue
-                if (AutoConfigHarvester.isDead(cand)) continue
-                onLog("⚡ تست سریع سرور ذخیره‌شده #${idx + 1} (${cand.country})...")
-                val port = trySingleSingBoxCandidate(context, cand, prefs, poolPrefKey, strictSpeed = false, onLog = onLog)
-                if (port > 0) return port
-                AutoConfigHarvester.markDead(cand)
+            AutoConfigHarvester.pinnedServer?.let { pinned ->
+                if (!isAborted && !AutoConfigHarvester.isDead(pinned, context) && SingBoxConfigBuilder.isSupportedUri(pinned.rawUri)) {
+                    onLog("🚀 تست مستقیم روی سرور انتخابی: ${pinned.country}...")
+                    val reachable = AutoConfigHarvester.pingCandidate(pinned, context)
+                    if (reachable != null) {
+                        val port = trySingleSingBoxCandidate(context, reachable, prefs, poolPrefKey, strictSpeed = false, onLog = onLog)
+                        if (port > 0) {
+                            AutoConfigHarvester.markAlive(reachable, context)
+                            return port
+                        }
+                    }
+                    AutoConfigHarvester.markDead(pinned, context)
+                }
             }
         }
 
         if (isAborted) return -1
 
+        // هر اتصال، فیدها را تازه می‌خواند؛ سرورهای ذخیره‌شده فقط آخرین راه برگشت‌اند.
         val candidates = AutoConfigHarvester.harvestAndRankServers(
+            context = context,
             preferredCountry = regionKey,
             filterMode = "SINGBOX",
-            forceRefresh = forceNextServer,
+            forceRefresh = true,
             onProgress = onLog
         )
-        if (candidates.isEmpty() || isAborted) {
-            onLog("✕ سرور زنده‌ای برای حالت توربو پیدا نشد.")
-            return -1
-        }
-
-        onLog("بررسی سرعت واقعی ${candidates.size} سرور برتر در حالت توربو...")
+        val attempted = HashSet<String>()
         for ((idx, cand) in candidates.take(12).withIndex()) {
             if (isAborted) return -1
+            if (!attempted.add("${cand.host}:${cand.port}")) continue
             if (AutoConfigHarvester.isDead(cand)) continue
             if (!SingBoxConfigBuilder.isSupportedUri(cand.rawUri)) continue
-            onLog("تست توربو #${idx + 1}: ${cand.country}...")
+            onLog("تست سرور تازهٔ توربو #${idx + 1}: ${cand.country}...")
             val port = trySingleSingBoxCandidate(context, cand, prefs, poolPrefKey, strictSpeed = (idx < 4), onLog = onLog)
-            if (port > 0) return port
-            AutoConfigHarvester.markDead(cand)
+            if (port > 0) {
+                AutoConfigHarvester.markAlive(cand, context)
+                return port
+            }
+            AutoConfigHarvester.markDead(cand, context)
+        }
+
+        if (!isAborted) {
+            for ((idx, uri) in loadSavedPool(prefs, poolPrefKey).withIndex()) {
+                if (isAborted) return -1
+                val saved = AutoConfigHarvester.parseCandidateOnly(uri, 950 + idx) ?: continue
+                if (!attempted.add("${saved.host}:${saved.port}") || AutoConfigHarvester.isDead(saved, context)) continue
+                val cand = AutoConfigHarvester.pingCandidate(saved, context) ?: continue
+                onLog("تست نهایی سرور ذخیره‌شده #${idx + 1} (${cand.country})...")
+                val port = trySingleSingBoxCandidate(context, cand, prefs, poolPrefKey, strictSpeed = false, onLog = onLog)
+                if (port > 0) {
+                    AutoConfigHarvester.markAlive(cand, context)
+                    return port
+                }
+                AutoConfigHarvester.markDead(cand, context)
+            }
         }
 
         onLog("✕ هیچ سرور سالمی در حالت توربو پاسخ نداد.")
@@ -448,58 +463,56 @@ object FreeOfficialCores {
         val prefs = context.getSharedPreferences(FAST_CACHE_PREFS, Context.MODE_PRIVATE)
         val poolPrefKey = "pool_${filterMode}_$regionKey"
 
-        // ۱. سرور انتخابی کاربر
-        AutoConfigHarvester.pinnedServer?.let { pinned ->
-            if (!isAborted && pinned.protocolType != "hysteria2" && pinned.protocolType != "tuic") {
-                onLog("تست مستقیم سرور انتخابی: ${pinned.country}...")
-                val port = trySingleCandidateStable(pinned, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog)
-                if (port > 0) return port
-                onLog("سرور انتخابی پاسخ نداد؛ جستجوی سرور جایگزین...")
-            }
-        }
+        val attempted = HashSet<String>()
 
-        // ۲. تست سریع حداکثر ۲ سرور ذخیره‌شده آخر (برای جلوگیری از اتلاف وقت روی کش‌های قدیمی)
+        // سرور دستی فقط تا وقتی سالم است و کاربر «سرور بعدی» نخواسته، اولویت دارد.
         if (!forceRefresh) {
-            val savedUris = loadSavedPool(prefs, poolPrefKey).take(2)
-            for ((idx, uri) in savedUris.withIndex()) {
-                if (isAborted) return -1
-                val cand = AutoConfigHarvester.parseCandidateOnly(uri, 900 + idx) ?: continue
-                if (AutoConfigHarvester.isDead(cand)) continue
-                onLog("⚡ تست سریع سرور ذخیره‌شده #${idx + 1} (${cand.country})...")
-                val port = trySingleCandidateStable(cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog)
-                if (port > 0) return port
-                AutoConfigHarvester.markDead(cand)
+            AutoConfigHarvester.pinnedServer?.let { pinned ->
+                if (!isAborted && !AutoConfigHarvester.isDead(pinned, context) &&
+                    pinned.protocolType != "hysteria2" && pinned.protocolType != "tuic") {
+                    attempted.add("${pinned.host}:${pinned.port}")
+                    onLog("تست مستقیم سرور انتخابی: ${pinned.country}...")
+                    val reachable = AutoConfigHarvester.pingCandidate(pinned, context)
+                    if (reachable != null) {
+                        val port = trySingleCandidateStable(reachable, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog)
+                        if (port > 0) {
+                            AutoConfigHarvester.markAlive(reachable, context)
+                            return port
+                        }
+                    }
+                    AutoConfigHarvester.markDead(pinned, context)
+                    onLog("سرور انتخابی پاسخ نداد؛ جستجوی سرورهای تازه...")
+                }
             }
         }
 
         if (isAborted) return -1
 
-        // ۳. دریافت و پینگ موازی از کل منابع ترکیبی (گیت‌هاب + کانال‌های تلگرام + باران + ربات)
+        // هر اتصال ابتدا فیدهای عمومی را دوباره دریافت و پینگ می‌کند؛ pool قدیمی جلوتر از آن نیست.
         val candidates = AutoConfigHarvester.harvestAndRankServers(
+            context = context,
             preferredCountry = regionKey,
             filterMode = filterMode,
-            forceRefresh = forceRefresh,
+            forceRefresh = true,
             onProgress = onLog
         )
-        if (candidates.isEmpty() || isAborted) {
-            onLog("✕ سرور زنده‌ای برای $engineTitle پیدا نشد.")
-            return -1
-        }
-
-        onLog("بررسی سرعت واقعی ${candidates.size} سرور برتر...")
         for ((idx, cand) in candidates.take(12).withIndex()) {
             if (isAborted) return -1
-            if (AutoConfigHarvester.isDead(cand)) continue
-            onLog("تست سرور #${idx + 1}: ${cand.country} (${cand.pingMs}ms)...")
+            if (!attempted.add("${cand.host}:${cand.port}") || AutoConfigHarvester.isDead(cand)) continue
+            onLog("تست سرور تازه #${idx + 1}: ${cand.country} (${cand.pingMs}ms)...")
             val port = trySingleCandidateStable(cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = (idx < 4), onLog = onLog)
-            if (port > 0) return port
-            AutoConfigHarvester.markDead(cand)
+            if (port > 0) {
+                AutoConfigHarvester.markAlive(cand, context)
+                return port
+            }
+            AutoConfigHarvester.markDead(cand, context)
         }
 
-        // ۴. تلاش مجدد کوتاه با دریافت تازه از کانال‌ها و مخازن دیگر
-        if (!forceRefresh && !isAborted) {
-            onLog("دریافت سرورهای تازه از منابع دیگر...")
+        // اگر موج اول جواب نداد، منبع‌ها و کانال‌های چرخشی را یک بار دیگر تازه می‌خوانیم.
+        if (!isAborted) {
+            onLog("دریافت دوبارهٔ فهرست تازه از منابع دیگر...")
             val fresh = AutoConfigHarvester.harvestAndRankServers(
+                context = context,
                 preferredCountry = regionKey,
                 filterMode = filterMode,
                 forceRefresh = true,
@@ -507,11 +520,31 @@ object FreeOfficialCores {
             )
             for ((idx, cand) in fresh.take(8).withIndex()) {
                 if (isAborted) return -1
-                if (AutoConfigHarvester.isDead(cand)) continue
-                onLog("تست سرور تازه #${idx + 1}: ${cand.country}...")
+                if (!attempted.add("${cand.host}:${cand.port}") || AutoConfigHarvester.isDead(cand)) continue
+                onLog("تست سرور جایگزین #${idx + 1}: ${cand.country}...")
                 val port = trySingleCandidateStable(cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog)
-                if (port > 0) return port
-                AutoConfigHarvester.markDead(cand)
+                if (port > 0) {
+                    AutoConfigHarvester.markAlive(cand, context)
+                    return port
+                }
+                AutoConfigHarvester.markDead(cand, context)
+            }
+        }
+
+        // سرورهای برندهٔ قبلی فقط fallback هستند و تنها بعد از شکست منابع تازه امتحان می‌شوند.
+        if (!isAborted) {
+            for ((idx, uri) in loadSavedPool(prefs, poolPrefKey).withIndex()) {
+                if (isAborted) return -1
+                val saved = AutoConfigHarvester.parseCandidateOnly(uri, 900 + idx) ?: continue
+                if (!attempted.add("${saved.host}:${saved.port}") || AutoConfigHarvester.isDead(saved, context)) continue
+                val cand = AutoConfigHarvester.pingCandidate(saved, context) ?: continue
+                onLog("تست نهایی سرور ذخیره‌شده #${idx + 1} (${cand.country})...")
+                val port = trySingleCandidateStable(cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog)
+                if (port > 0) {
+                    AutoConfigHarvester.markAlive(cand, context)
+                    return port
+                }
+                AutoConfigHarvester.markDead(cand, context)
             }
         }
 
@@ -641,16 +674,36 @@ object FreeOfficialCores {
         return -1L
     }
 
+    /**
+     * سرورهای برندهٔ ذخیره‌شده، فقط اگر تازه باشند.
+     *
+     * قبلاً این لیست هیچ عمری نداشت و یک سرور قدیمی (حتی مرده) برای همیشه اول امتحان می‌شد؛
+     * همین باعث می‌شد برنامه هر بار سراغ همان چند سرور قبلی برود.
+     */
     private fun loadSavedPool(prefs: SharedPreferences, key: String): List<String> {
         val raw = prefs.getString(key, null).orEmpty()
-        return raw.lines().map { it.trim() }.filter { it.contains("://") }.distinct().take(MAX_SAVED_POOL)
+        val now = System.currentTimeMillis()
+        return raw.lines()
+            .map { it.trim() }
+            .filter { it.contains("://") }
+            .mapNotNull { line ->
+                val sep = line.lastIndexOf('|')
+                if (sep <= 0) return@mapNotNull null
+                val uri = line.substring(0, sep)
+                val ts = line.substring(sep + 1).toLongOrNull() ?: return@mapNotNull null
+                if (now - ts > SAVED_POOL_TTL_MS) null else uri
+            }
+            .distinct()
+            .take(MAX_SAVED_POOL)
     }
 
     private fun saveWinnerToPool(prefs: SharedPreferences, key: String, winnerUri: String) {
+        val now = System.currentTimeMillis()
         val current = loadSavedPool(prefs, key).toMutableList()
         current.remove(winnerUri)
         current.add(0, winnerUri)
-        prefs.edit().putString(key, current.take(MAX_SAVED_POOL).joinToString("\n")).apply()
+        val encoded = current.take(MAX_SAVED_POOL).joinToString("\n") { "$it|$now" }
+        prefs.edit().putString(key, encoded).apply()
     }
 
     fun stopAll() {

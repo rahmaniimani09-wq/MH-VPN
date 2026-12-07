@@ -3,7 +3,11 @@ package com.mhvpn.app
 import android.content.Context
 import android.util.Base64
 import org.json.JSONArray
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URLDecoder
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * کانفیگ‌های شخصی کاربر، جدا از موتورهای برنامه.
@@ -17,10 +21,18 @@ object PersonalConfigs {
     private const val PREFS = "mh_vpn_personal_configs_v1"
     private const val KEY_ITEMS = "items"
     private const val KEY_SHARE_URL = "share_url"
+    private const val KEY_UPDATED_AT = "updated_at"
 
     private const val MAX_ITEMS = 200
 
-    data class Item(val uri: String, val label: String, val scheme: String, val host: String, val port: Int)
+    data class Item(
+        val uri: String,
+        val label: String,
+        val scheme: String,
+        val host: String,
+        val port: Int,
+        val sourceUrl: String = ""
+    )
 
     private val linkRegex = Regex(
         """(vless|vmess|trojan|ss|hysteria2|hy2|tuic)://[^\s"'<>]+""",
@@ -38,6 +50,9 @@ object PersonalConfigs {
         prefs(context).edit().putString(KEY_SHARE_URL, url.trim()).apply()
     }
 
+    fun lastUpdatedAt(context: Context): Long =
+        prefs(context).getLong(KEY_UPDATED_AT, 0L)
+
     fun items(context: Context): List<Item> {
         val raw = prefs(context).getString(KEY_ITEMS, null) ?: return emptyList()
         return try {
@@ -53,7 +68,8 @@ object PersonalConfigs {
                         label = o.optString("label"),
                         scheme = o.optString("scheme"),
                         host = o.optString("host"),
-                        port = o.optInt("port", 0)
+                        port = o.optInt("port", 0),
+                        sourceUrl = o.optString("source_url")
                     )
                 )
             }
@@ -72,38 +88,50 @@ object PersonalConfigs {
                 put("scheme", item.scheme)
                 put("host", item.host)
                 put("port", item.port)
+                put("source_url", item.sourceUrl)
             })
         }
         prefs(context).edit().putString(KEY_ITEMS, arr.toString()).apply()
     }
 
     fun clear(context: Context) {
-        prefs(context).edit().remove(KEY_ITEMS).remove(KEY_SHARE_URL).apply()
+        prefs(context).edit().remove(KEY_ITEMS).remove(KEY_SHARE_URL).remove(KEY_UPDATED_AT).apply()
     }
 
     /**
      * متن واردشده (چند لینک، یا یک بلوک base64) را می‌خواند و به لیست اضافه می‌کند.
      * تعداد کانفیگ‌های جدید را برمی‌گرداند.
      */
-    fun addFromText(context: Context, text: String): Int {
-        val links = linksIn(text)
-        if (links.isEmpty()) return 0
-        val existing = items(context).associateBy { it.uri }.toMutableMap()
-        var added = 0
-        for (uri in links) {
-            if (existing.containsKey(uri)) continue
-            val item = describe(uri)
-            existing[uri] = item
-            added++
-            if (existing.size >= MAX_ITEMS) break
-        }
-        if (added > 0) save(context, existing.values.toList())
-        return added
+    fun addFromText(context: Context, text: String): Int =
+        storeLinks(context, linksIn(text), "")
+
+    /** بدنهٔ سابسکریپشن را اضافه می‌کند؛ اگر URL داده شود، کانفیگ‌های همان منبع به‌روزرسانی می‌شوند. */
+    fun addFromBody(context: Context, body: String, sourceUrl: String? = null): Int {
+        val source = sourceUrl.orEmpty().trim()
+        return storeLinks(context, linksIn(decodeIfBase64(body)), source)
     }
 
-    /** بدنهٔ سابسکریپشن (متن خام یا base64) را می‌گیرد و کانفیگ‌هایش را اضافه می‌کند. */
-    fun addFromBody(context: Context, body: String): Int =
-        addFromText(context, decodeIfBase64(body))
+    private fun storeLinks(context: Context, links: List<String>, sourceUrl: String): Int {
+        if (links.isEmpty()) return 0
+        val existing = LinkedHashMap<String, Item>()
+        for (item in items(context)) existing[item.uri] = item
+
+        if (sourceUrl.isNotBlank()) {
+            val obsolete = existing.filterValues { it.sourceUrl == sourceUrl }.keys
+            for (uri in obsolete) existing.remove(uri)
+        }
+
+        for (uri in links) {
+            if (existing.containsKey(uri)) continue
+            if (existing.size >= MAX_ITEMS) break
+            existing[uri] = describe(uri).copy(sourceUrl = sourceUrl)
+        }
+        save(context, existing.values.toList())
+        if (sourceUrl.isNotBlank()) {
+            prefs(context).edit().putLong(KEY_UPDATED_AT, System.currentTimeMillis()).apply()
+        }
+        return links.size
+    }
 
     fun removeAt(context: Context, uri: String) {
         save(context, items(context).filter { it.uri != uri })
@@ -117,6 +145,36 @@ object PersonalConfigs {
             if (link.isNotEmpty() && isUsable(link)) out.add(link)
         }
         return out.toList()
+    }
+
+    /** پینگ TCP بر حسب میلی‌ثانیه؛ ۰ یعنی بی‌پاسخ و -1 یعنی پروتکل UDP-only است. */
+    fun ping(item: Item): Long {
+        if (item.scheme.equals("hysteria2", true) || item.scheme.equals("hy2", true) || item.scheme.equals("tuic", true)) {
+            return -1L
+        }
+        val candidate = AutoConfigHarvester.parseCandidateOnly(item.uri) ?: return 0L
+        val startedAt = System.currentTimeMillis()
+        return try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(candidate.host, candidate.port), 1500)
+            }
+            (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+        } catch (_: Throwable) {
+            0L
+        }
+    }
+
+    fun pingAll(items: List<Item>): Map<String, Long> {
+        if (items.isEmpty()) return emptyMap()
+        val pool = Executors.newFixedThreadPool(items.size.coerceAtMost(16))
+        val futures = items.associate { item -> item.uri to pool.submit<Long> { ping(item) } }
+        pool.shutdown()
+        val results = LinkedHashMap<String, Long>()
+        for ((uri, future) in futures) {
+            results[uri] = try { future.get(2200, TimeUnit.MILLISECONDS) } catch (_: Throwable) { 0L }
+        }
+        pool.shutdownNow()
+        return results
     }
 
     private fun isUsable(uri: String): Boolean = try {
