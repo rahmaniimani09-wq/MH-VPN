@@ -108,6 +108,7 @@ class MhVpnService : VpnService() {
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var lastUnderlyingNetType: String? = null
     @Volatile private var pendingNetChangeAtMs: Long = 0L
+    private var notifTick = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -391,9 +392,7 @@ class MhVpnService : VpnService() {
                 builder.setMetered(false)
             }
 
-            try {
-                builder.addDisallowedApplication(packageName)
-            } catch (_: Throwable) { }
+            SplitTunnel.apply(builder, this, packageName)
 
             val pfd = builder.establish() ?: return false
             tunInterface = pfd
@@ -480,6 +479,7 @@ class MhVpnService : VpnService() {
         unregisterUnderlyingNetworkWatcher()
         stopStatsMonitor()
         stopTun2Socks()
+        LanShare.stop()
         AetherEngine.stop()
         FirefoxVpnEngine.stop()
         FreeOfficialCores.stopAll()
@@ -519,6 +519,7 @@ class MhVpnService : VpnService() {
         lastTxBytes = initial.second
         secondsSinceLastProbe = 0
         consecutiveProbeFailures = 0
+        notifTick = 0
 
         statsTask = statsScheduler.scheduleAtFixedRate({
             try {
@@ -530,6 +531,15 @@ class MhVpnService : VpnService() {
                 lastTxBytes = nowTx
                 livePingMs = FreeOfficialCores.lastMeasuredPingMs
                 notifyUi()
+
+                // هر ۳ ثانیه سرعت و پینگ در نوتیفیکیشن تازه می‌شود.
+                notifTick++
+                if (notifTick % 3 == 0) {
+                    runCatching {
+                        getSystemService(NotificationManager::class.java)
+                            ?.notify(NOTIF_ID, buildNotification(notifStatusText()))
+                    }
+                }
 
                 val netTs = pendingNetChangeAtMs
                 if (netTs > 0L && System.currentTimeMillis() - netTs >= NET_CHANGE_DEBOUNCE_MS) {
@@ -663,6 +673,19 @@ class MhVpnService : VpnService() {
 
     private fun notifyUi() {
         stateListener?.invoke()
+    }
+
+    private fun notifStatusText(): String {
+        val down = formatNotifSpeed(rxSpeedBps)
+        val up = formatNotifSpeed(txSpeedBps)
+        val ping = if (livePingMs > 0) " • ${livePingMs}ms" else ""
+        return "↓ $down • ↑ $up$ping"
+    }
+
+    private fun formatNotifSpeed(bps: Long): String = when {
+        bps >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB/s", bps / 1048576.0)
+        bps >= 1024L -> String.format(java.util.Locale.US, "%.0f KB/s", bps / 1024.0)
+        else -> "$bps B/s"
     }
 
     private fun createNotificationChannel() {

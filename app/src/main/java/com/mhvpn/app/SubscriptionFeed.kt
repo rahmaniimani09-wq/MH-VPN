@@ -75,7 +75,7 @@ object SubscriptionFeed {
                 .build()
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "MH-VPN/2.0.9.9")
+                .header("User-Agent", "MH-VPN/2.1.0")
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return 0

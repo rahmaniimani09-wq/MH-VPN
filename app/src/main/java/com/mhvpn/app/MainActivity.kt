@@ -72,10 +72,12 @@ import java.util.concurrent.atomic.AtomicReference
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        private const val APP_VERSION = "2.0.9.9"
+        private const val APP_VERSION = "2.1.0"
         private const val TELEGRAM_URL = "https://t.me/mhvpn_official"
         private const val GITHUB_LATEST_API = "https://api.github.com/repos/rahmaniimani09-wq/MH-VPN/releases/latest"
         private const val GITHUB_RELEASES_URL = "https://github.com/rahmaniimani09-wq/MH-VPN/releases"
+        /** فاصلهٔ تازه‌سازی خودکار فهرست سرورها هنگام باز شدن برنامه. */
+        private const val AUTO_REFRESH_INTERVAL_MS = 2 * 60 * 60 * 1000L
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -100,6 +102,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pulseRingView: View
     private lateinit var flagView: FlagLionSunView
     private lateinit var btnSwitchServer: TextView
+    private lateinit var speedChartView: SpeedChartView
+    private var lastFeedbackState = MhVpnService.currentState
 
     private var logsExpanded = false
     private var pulseAnimator: AnimatorSet? = null
@@ -313,12 +317,15 @@ class MainActivity : AppCompatActivity() {
         bgExecutor.execute {
             try {
                 FreeOfficialCores.isAborted = false
-                if (AutoConfigHarvester.lastHarvestedList.isEmpty()) {
+                val stale = System.currentTimeMillis() - AutoConfigHarvester.lastHarvestAtMs > AUTO_REFRESH_INTERVAL_MS
+                val refreshNow = AutoConfigHarvester.lastHarvestedList.isEmpty() ||
+                    (NetworkSmartAnalyzer.isAutoRefreshEnabled(this@MainActivity) && stale)
+                if (refreshNow) {
                     AutoConfigHarvester.harvestAndRankServers(
                         context = this@MainActivity,
                         preferredCountry = "ALL",
                         filterMode = currentEngineFilterMode(),
-                        forceRefresh = false,
+                        forceRefresh = true,
                         onProgress = { msg ->
                             mainHandler.post { splashStatusText.text = msg }
                         }
@@ -581,6 +588,15 @@ class MainActivity : AppCompatActivity() {
         statsCard.addView(timeBox)
         container.addView(statsCard)
 
+        speedChartView = SpeedChartView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(84)
+            ).apply { bottomMargin = dp(14) }
+            background = roundedBg(Color.parseColor("#131B2E"), 16, Color.parseColor("#25314B"))
+        }
+        container.addView(speedChartView)
+
         val logCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -689,6 +705,12 @@ class MainActivity : AppCompatActivity() {
         addDrawerItem("🚀 انتخاب موتور اتصال") { showAnimatedEngineSelectorDialog() }
         addDrawerItem("🌍 انتخاب کشور و سرورها") { showCountryAndServerDialog() }
         addDrawerItem("🎯 سابسکریپشن شخصی") { showPersonalSubscriptionDialog() }
+        addDrawerItem("🧩 تقسیم تونل (انتخاب برنامه‌ها)") { showSplitTunnelDialog() }
+        addDrawerItem("📡 اشتراک با کامپیوتر (هات‌اسپات)") { showLanShareDialog() }
+        addDrawerItem("⚖ بالانسر چندسروره") { showBalancerDialog() }
+        addDrawerItem("🛡 مسدودسازی تبلیغات") { showAdBlockDialog() }
+        addDrawerItem("🎚 لرزش و صدای اتصال") { showFeedbackSettingsDialog() }
+        addDrawerItem("🔄 تازه‌سازی خودکار سرورها") { showAutoRefreshDialog() }
         addDrawerItem("🔬 تست اینترنت و پیشنهاد هوشمند") { showSmartDiagnosticsDialog() }
         addDrawerItem("⚙️ تنظیمات (Firefox • DNSTT • DNS)") { showModernSettingsDialog() }
         addDrawerItem("🔄 بررسی آپدیت و درباره برنامه") { showAboutAndUpdateDialog() }
@@ -738,6 +760,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshUiState() {
+        val stateNow = MhVpnService.currentState
+        if (stateNow != lastFeedbackState) {
+            if (stateNow == MhVpnService.STATE_CONNECTED) {
+                Feedback.onConnected(this)
+            } else if (stateNow == MhVpnService.STATE_DISCONNECTED) {
+                Feedback.onDisconnected(this)
+            }
+            lastFeedbackState = stateNow
+        }
+
         val mode = NetworkSmartAnalyzer.getSavedEngineMode(this)
         tvEngineValue.text = MhVpnService.engineShortName(mode)
 
@@ -769,6 +801,9 @@ class MainActivity : AppCompatActivity() {
                 startPulseAnimation(Color.parseColor("#10B981"))
                 tvDownSpeed.text = formatSpeed(MhVpnService.rxSpeedBps)
                 tvUpSpeed.text = formatSpeed(MhVpnService.txSpeedBps)
+                if (::speedChartView.isInitialized) {
+                    speedChartView.push(MhVpnService.rxSpeedBps, MhVpnService.txSpeedBps)
+                }
                 tvPingValue.text = if (MhVpnService.livePingMs > 0) "${MhVpnService.livePingMs}ms" else "—"
                 tvTimerValue.text = formatElapsed(MhVpnService.connectedSinceMs)
 
@@ -795,6 +830,7 @@ class MainActivity : AppCompatActivity() {
                 tvUpSpeed.text = "0 B/s"
                 tvPingValue.text = "—"
                 tvTimerValue.text = "00:00"
+                if (::speedChartView.isInitialized) speedChartView.reset()
             }
         }
     }
@@ -2285,6 +2321,7 @@ class MainActivity : AppCompatActivity() {
         val importRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         importRow.addView(actionButton("افزودن دستی", Color.parseColor("#10B981")) { showAddPersonalConfigDialog() })
         importRow.addView(actionButton("ایمپورت از لینک", Color.parseColor("#0284C7")) { showImportPersonalLinkDialog() })
+        importRow.addView(actionButton("از کلیپ‌بورد", Color.parseColor("#C026D3")) { importPersonalFromClipboard() })
         root.addView(importRow)
 
         val manageRow = LinearLayout(this).apply {
@@ -2439,7 +2476,7 @@ class MainActivity : AppCompatActivity() {
                     .build()
                 val req = okhttp3.Request.Builder()
                     .url(cleanUrl)
-                    .header("User-Agent", "MH-VPN/2.0.9.9")
+                    .header("User-Agent", "MH-VPN/2.1.0")
                     .build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) -1
@@ -2732,6 +2769,258 @@ class MainActivity : AppCompatActivity() {
         val m = (sec % 3600) / 60
         val s = sec % 60
         return if (h > 0) String.format("%02d:%02d:%02d", h, m, s) else String.format("%02d:%02d", m, s)
+    }
+
+    // ── امکانات نسخهٔ ۲.۱.۰ ─────────────────────────────────────────────────────────
+
+    private fun showToggleDialog(
+        title: String,
+        message: String,
+        current: Boolean,
+        onApply: (Boolean) -> Unit
+    ) {
+        val status = if (current) "روشن" else "خاموش"
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage("$message\n\nوضعیت فعلی: $status")
+            .setPositiveButton(if (current) "خاموش کن" else "روشن کن") { _, _ ->
+                onApply(!current)
+            }
+            .setNegativeButton("بستن", null)
+            .show()
+    }
+
+    private fun showAdBlockDialog() {
+        showToggleDialog(
+            "🛡 مسدودسازی تبلیغات",
+            "دامنه‌های تبلیغاتی و ردیاب داخل هستهٔ اتصال مسدود می‌شوند. برای اعمال، اتصال را دوباره برقرار کن.",
+            AdBlock.isEnabled(this)
+        ) { enabled ->
+            AdBlock.setEnabled(this, enabled)
+            val text = if (enabled) "مسدودسازی تبلیغات روشن شد" else "مسدودسازی تبلیغات خاموش شد"
+            Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showBalancerDialog() {
+        showToggleDialog(
+            "⚖ بالانسر چندسروره",
+            "در موتور WARP چند سرور سالم هم‌زمان داخل هسته قرار می‌گیرند. اگر سرور فعال وسط کار افت کند، ترافیک بدون قطع شدن VPN روی سرور بعدی می‌رود.",
+            NetworkSmartAnalyzer.isBalancerEnabled(this)
+        ) { enabled ->
+            NetworkSmartAnalyzer.setBalancerEnabled(this, enabled)
+            val text = if (enabled) "بالانسر روشن شد" else "بالانسر خاموش شد"
+            Toast.makeText(this, "$text • برای اعمال، اتصال را دوباره برقرار کن", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showAutoRefreshDialog() {
+        showToggleDialog(
+            "🔄 تازه‌سازی خودکار سرورها",
+            "وقتی برنامه باز می‌شود و آخرین تازه‌سازی بیش از ۲ ساعت قبل بوده، فهرست سرورها در پس‌زمینه دوباره خوانده می‌شود تا اتصال بعدی از سرورهای جدیدتر شروع کند.",
+            NetworkSmartAnalyzer.isAutoRefreshEnabled(this)
+        ) { enabled ->
+            NetworkSmartAnalyzer.setAutoRefreshEnabled(this, enabled)
+            val text = if (enabled) "تازه‌سازی خودکار روشن شد" else "تازه‌سازی خودکار خاموش شد"
+            Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showFeedbackSettingsDialog() {
+        val options = arrayOf("لرزش هنگام اتصال و قطع", "صدای اتصال و قطع")
+        val checked = booleanArrayOf(
+            Feedback.isHapticEnabled(this),
+            Feedback.isSoundEnabled(this)
+        )
+        AlertDialog.Builder(this)
+            .setTitle("🎚 لرزش و صدا")
+            .setMultiChoiceItems(options, checked) { _, which, isChecked ->
+                checked[which] = isChecked
+            }
+            .setPositiveButton("ذخیره") { _, _ ->
+                Feedback.setHapticEnabled(this, checked[0])
+                Feedback.setSoundEnabled(this, checked[1])
+                Toast.makeText(this, "تنظیمات ذخیره شد", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("انصراف", null)
+            .show()
+    }
+
+    private fun showSplitTunnelDialog() {
+        Toast.makeText(this, "در حال خواندن فهرست برنامه‌ها...", Toast.LENGTH_SHORT).show()
+        bgExecutor.execute {
+            val pm = packageManager
+            val apps = try {
+                val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                pm.queryIntentActivities(launcher, 0)
+                    .mapNotNull { it.activityInfo?.applicationInfo }
+                    .distinctBy { it.packageName }
+                    .filter { it.packageName != packageName }
+                    .map { info ->
+                        val label = runCatching {
+                            pm.getApplicationLabel(info).toString()
+                        }.getOrDefault(info.packageName)
+                        label to info.packageName
+                    }
+                    .sortedBy { it.first }
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            mainHandler.post { buildSplitTunnelDialog(apps) }
+        }
+    }
+
+    private fun buildSplitTunnelDialog(apps: List<Pair<String, String>>) {
+        if (apps.isEmpty()) {
+            Toast.makeText(this, "فهرست برنامه‌ها خوانده نشد", Toast.LENGTH_SHORT).show()
+            return
+        }
+        var mode = SplitTunnel.mode(this)
+        val selected = HashSet(SplitTunnel.packages(this))
+
+        fun modeTitle(value: Int): String = when (value) {
+            SplitTunnel.MODE_EXCLUDE -> "حالت: برنامه‌های انتخاب‌شده بدون VPN"
+            SplitTunnel.MODE_INCLUDE -> "حالت: فقط برنامه‌های انتخاب‌شده با VPN"
+            else -> "حالت: همهٔ برنامه‌ها از VPN عبور می‌کنند"
+        }
+
+        val scroll = ScrollView(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+
+        val modeText = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Color.parseColor("#7DD3FC"))
+            typeface = Typeface.DEFAULT_BOLD
+            text = modeTitle(mode)
+            setPadding(dp(2), dp(2), dp(2), dp(6))
+            setOnClickListener {
+                mode = (mode + 1) % 3
+                text = modeTitle(mode)
+            }
+        }
+        root.addView(modeText)
+        root.addView(TextView(this).apply {
+            text = "برای تغییر حالت لمس کن، سپس برنامه‌ها را تیک بزن."
+            textSize = 11f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(dp(2), 0, dp(2), dp(10))
+        })
+
+        val boxes = ArrayList<Pair<String, android.widget.CheckBox>>()
+        for ((label, pkg) in apps) {
+            val box = android.widget.CheckBox(this).apply {
+                text = label
+                textSize = 12.5f
+                setTextColor(Color.parseColor("#E2E8F0"))
+                isChecked = selected.contains(pkg)
+            }
+            boxes.add(pkg to box)
+            root.addView(box)
+        }
+        scroll.addView(root)
+
+        AlertDialog.Builder(this)
+            .setTitle("🧩 تقسیم تونل")
+            .setView(scroll)
+            .setPositiveButton("ذخیره") { _, _ ->
+                SplitTunnel.setMode(this, mode)
+                val chosen = boxes.filter { it.second.isChecked }.map { it.first }.toSet()
+                SplitTunnel.setPackages(this, chosen)
+                Toast.makeText(
+                    this,
+                    "تقسیم تونل ذخیره شد • ${SplitTunnel.modeLabel(this)}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            .setNegativeButton("انصراف", null)
+            .show()
+    }
+
+    private fun showLanShareDialog() {
+        val running = LanShare.isRunning
+        val socksPort = MhVpnService.activeSocksPort
+        val address = LanShare.addressForShare()
+
+        val message = buildString {
+            appendLine("یک پروکسی روی شبکهٔ محلی باز می‌شود تا کامپیوتر یا تبلت هم از اینترنت VPN استفاده کند.")
+            appendLine()
+            if (running) {
+                appendLine("وضعیت: فعال ✅")
+                appendLine("پورت: ${LanShare.port}")
+                appendLine()
+                appendLine("در کامپیوتر: Settings ← Network ← Proxy ← Manual")
+                append("HTTP Proxy: ${address ?: "IP گوشی"}")
+            } else {
+                appendLine("وضعیت: خاموش")
+                append("برای فعال کردن، اول VPN را وصل کن.")
+            }
+        }
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle("📡 اشتراک با کامپیوتر")
+            .setMessage(message)
+            .setNeutralButton("کپی آدرس") { _, _ ->
+                val text = LanShare.addressForShare()
+                if (text.isNullOrBlank()) {
+                    Toast.makeText(this, "آدرس محلی پیدا نشد", Toast.LENGTH_SHORT).show()
+                } else {
+                    runCatching {
+                        val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+                        clipboard?.setPrimaryClip(
+                            android.content.ClipData.newPlainText("MH VPN", text)
+                        )
+                    }
+                    Toast.makeText(this, "آدرس کپی شد: $text", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("بستن", null)
+
+        if (running) {
+            builder.setPositiveButton("توقف اشتراک") { _, _ ->
+                LanShare.stop()
+                Toast.makeText(this, "اشتراک متوقف شد", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            builder.setPositiveButton("شروع اشتراک") { _, _ ->
+                if (MhVpnService.currentState != MhVpnService.STATE_CONNECTED || socksPort <= 0) {
+                    Toast.makeText(this, "اول VPN را وصل کن", Toast.LENGTH_LONG).show()
+                } else if (LanShare.start(socksPort)) {
+                    Toast.makeText(
+                        this,
+                        "اشتراک فعال شد: ${LanShare.addressForShare() ?: "IP گوشی"}:${LanShare.port}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    Toast.makeText(this, "راه‌اندازی پروکسی ناموفق بود", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        builder.show()
+    }
+
+    /** افزودن کانفیگ شخصی از کلیپ‌بورد، بدون نیاز به تایپ دستی. */
+    private fun importPersonalFromClipboard() {
+        val text = try {
+            val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+            val clip = clipboard?.primaryClip
+            if (clip != null && clip.itemCount > 0) {
+                clip.getItemAt(0).coerceToText(this).toString()
+            } else ""
+        } catch (_: Throwable) {
+            ""
+        }
+        if (text.isBlank()) {
+            Toast.makeText(this, "کلیپ‌بورد خالی است", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val added = PersonalConfigs.addFromText(this, text)
+        val message = if (added > 0) "$added کانفیگ از کلیپ‌بورد اضافه شد ✓" else "کانفیگ معتبری در کلیپ‌بورد نبود"
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        showPersonalSubscriptionDialog()
     }
 
     private class FlagLionSunView(context: Context) : View(context) {

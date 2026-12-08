@@ -19,7 +19,46 @@ object SingBoxConfigBuilder {
             t.startsWith("ss://")
     }
 
-    fun buildConfig(rawUri: String, localSocksPort: Int = 10809): String? {
+    fun buildConfig(rawUri: String, localSocksPort: Int = 10809, adblock: Boolean = false): String? {
+        val outbound = buildProxyOutbound(rawUri) ?: return null
+        return assemble(listOf(outbound), localSocksPort, adblock)
+    }
+
+    /**
+     * بالانسر چندسروره: چند سرور برتر هم‌زمان در یک گروه urltest قرار می‌گیرند و
+     * sing-box خودش کم‌پینگ‌ترین را انتخاب می‌کند. اگر سرور فعال وسط کار افت کند،
+     * ترافیک روی سرور بعدی می‌رود و تونل قطع نمی‌شود.
+     */
+    fun buildBalancerConfig(
+        rawUris: List<String>,
+        localSocksPort: Int = 10809,
+        adblock: Boolean = false,
+        maxServers: Int = 5
+    ): String? {
+        val members = ArrayList<JSONObject>()
+        val memberTags = JSONArray()
+        var index = 0
+        for (raw in rawUris) {
+            if (index >= maxServers) break
+            val outbound = buildProxyOutbound(raw, "proxy-${index + 1}") ?: continue
+            members.add(outbound)
+            memberTags.put("proxy-${index + 1}")
+            index++
+        }
+        if (members.size < 2) return null
+        members.add(JSONObject().apply {
+            put("type", "urltest")
+            put("tag", "proxy-out")
+            put("outbounds", memberTags)
+            put("url", "https://www.gstatic.com/generate_204")
+            put("interval", "2m")
+            put("tolerance", 80)
+        })
+        return assemble(members, localSocksPort, adblock)
+    }
+
+    /** خروجی پروکسی یک لینک را می‌سازد؛ برای استفاده در بالانسر با تگ دلخواه. */
+    fun buildProxyOutbound(rawUri: String, tag: String = "proxy-out"): JSONObject? {
         val uri = rawUri.trim()
         val outbound = when {
             uri.startsWith("hysteria2://", true) || uri.startsWith("hy2://", true) -> parseHysteria2(uri)
@@ -30,7 +69,15 @@ object SingBoxConfigBuilder {
             uri.startsWith("ss://", true) -> parseShadowsocks(uri)
             else -> null
         } ?: return null
+        outbound.put("tag", tag)
+        return outbound
+    }
 
+    private fun assemble(
+        proxyOutbounds: List<JSONObject>,
+        localSocksPort: Int,
+        adblock: Boolean
+    ): String {
         val dns = JSONObject().apply {
             put("servers", JSONArray().apply {
                 put(JSONObject().apply {
@@ -67,7 +114,7 @@ object SingBoxConfigBuilder {
         }
 
         val outbounds = JSONArray().apply {
-            put(outbound)
+            for (proxy in proxyOutbounds) put(proxy)
             put(JSONObject().put("type", "direct").put("tag", "direct-out"))
             put(JSONObject().put("type", "block").put("tag", "block-out"))
         }
@@ -77,6 +124,14 @@ object SingBoxConfigBuilder {
                 put("ip_cidr", JSONArray().put("10.10.34.0/24").put("2001:4188:2:600::/64"))
                 put("outbound", "block-out")
             })
+            if (adblock) {
+                val adDomains = JSONArray()
+                for (domain in AdBlock.DOMAINS) adDomains.put(domain)
+                put(JSONObject().apply {
+                    put("domain_suffix", adDomains)
+                    put("outbound", "block-out")
+                })
+            }
             put(JSONObject().apply {
                 put("domain_suffix", JSONArray().put(".ir"))
                 put("outbound", "direct-out")

@@ -17,6 +17,8 @@ object NetworkSmartAnalyzer {
     private const val KEY_CUSTOM_DNS = "custom_dns"
     private const val KEY_XRAY_FRAG = "xray_fragment_mode"
     private const val KEY_LANTERN_FRAG = "lantern_fragment_mode"
+    private const val KEY_BALANCER = "balancer_enabled"
+    private const val KEY_AUTO_REFRESH = "auto_refresh_servers"
 
     data class DiagnosticsReport(
         val summaryText: String,
@@ -84,6 +86,28 @@ object NetworkSmartAnalyzer {
     fun setLanternFragmentMode(context: Context, mode: Int) {
         val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         p.edit().putInt(KEY_LANTERN_FRAG, mode.coerceIn(0, 2)).apply()
+    }
+
+    /** بالانسر چندسروره برای موتور WARP (Sing-box). */
+    fun isBalancerEnabled(context: Context): Boolean {
+        val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return p.getBoolean(KEY_BALANCER, true)
+    }
+
+    fun setBalancerEnabled(context: Context, enabled: Boolean) {
+        val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        p.edit().putBoolean(KEY_BALANCER, enabled).apply()
+    }
+
+    /** تازه‌سازی خودکار لیست سرورها در پس‌زمینه تا اتصال بعدی سریع باشد. */
+    fun isAutoRefreshEnabled(context: Context): Boolean {
+        val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return p.getBoolean(KEY_AUTO_REFRESH, true)
+    }
+
+    fun setAutoRefreshEnabled(context: Context, enabled: Boolean) {
+        val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        p.edit().putBoolean(KEY_AUTO_REFRESH, enabled).apply()
     }
 
     fun runFullDiagnostics(context: Context): DiagnosticsReport {

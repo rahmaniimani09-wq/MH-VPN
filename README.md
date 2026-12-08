@@ -11,11 +11,24 @@
 - **Lantern:** مناسب زمان اختلال شبکه
 - **DNSTT:** تونل DNS اضطراری برای شرایط قطعی اینترنت بین‌الملل
 
+## امکانات نسخه ۲.۱.۰
+- **بالانسر چندسروره:** چند سرور سالم در یک استخر `urltest`؛ در صورت افت سرور فعال، ترافیک بدون قطعی روی سرور بعدی می‌رود
+- **تقسیم تونل:** انتخاب برنامه‌هایی که از VPN عبور کنند یا نکنند
+- **کاشی تنظیمات سریع:** اتصال و قطع از نوار بالای گوشی
+- **اشتراک با هات‌اسپات:** پروکسی HTTP / SOCKS5 روی شبکهٔ محلی برای کامپیوتر و تبلت
+- **مسدودسازی تبلیغات:** فیلتر دامنه‌های تبلیغاتی داخل هستهٔ اتصال
+- **نمودار زندهٔ سرعت** و نمایش سرعت و پینگ در نوتیفیکیشن
+- **اتصال سریع‌تر:** سرورهای تأییدشدهٔ ذخیره‌شده پیش از دریافت دوبارهٔ فیدها امتحان می‌شوند
+
 ## ساختار کلی پروژه
 - `app/src/main/java/com/mhvpn/app/MainActivity.kt` — رابط کاربری اصلی، مدیریت تنظیمات و صفحات ورود
 - `app/src/main/java/com/mhvpn/app/MhVpnService.kt` — سرویس VpnService اندروید و مدیریت تونل (`hev-socks5-tunnel`)
 - `app/src/main/java/com/mhvpn/app/FirefoxVpnEngine.kt` — مدیریت هسته `libarmanvpn.so` و احراز هویت موزیلا
 - `app/src/main/java/com/mhvpn/app/NetworkSmartAnalyzer.kt` — تست هوشمند شبکه و انتخاب خودکار بهترین موتور
+- `app/src/main/java/com/mhvpn/app/SingBoxConfigBuilder.kt` — ساخت کانفیگ تک‌سروره و بالانسر چندسروره برای sing-box
+- `app/src/main/java/com/mhvpn/app/SplitTunnel.kt` — انتخاب برنامه‌های عبوری از تونل
+- `app/src/main/java/com/mhvpn/app/LanShareServer.kt` — پروکسی محلی برای اشتراک اینترنت VPN
+- `app/src/main/java/com/mhvpn/app/MhVpnTileService.kt` — کاشی تنظیمات سریع اندروید
 - `.github/workflows/` — اسکریپت‌های کامپایل هسته‌ها و ساخت خودکار نسخه Release APK
 
 

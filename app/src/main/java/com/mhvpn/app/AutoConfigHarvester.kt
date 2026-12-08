@@ -102,6 +102,7 @@ object AutoConfigHarvester {
     @Volatile private var deadStateLoaded = false
 
     @Volatile var lastHarvestedList: List<ServerCandidate> = emptyList()
+    @Volatile var lastHarvestAtMs: Long = 0L
     @Volatile var pinnedServer: ServerCandidate? = null
 
     /**
@@ -312,6 +313,7 @@ object AutoConfigHarvester {
 
         // در دریافت تازه، فهرست نمایشی هم باید جایگزین شود؛ نتیجهٔ خالی نباید سرورهای قدیمی را نگه دارد.
         lastHarvestedList = sorted.take(50)
+        lastHarvestAtMs = System.currentTimeMillis()
 
         var result = sorted
         if (filterMode == "REALITY") {
@@ -364,7 +366,7 @@ object AutoConfigHarvester {
                 try {
                     val req = Request.Builder()
                         .url(url)
-                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) MH-VPN/2.0.9.9")
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) MH-VPN/2.1.0")
                         .build()
                     client.newCall(req).execute().use { resp ->
                         val body = resp.body?.string()?.trim().orEmpty()
@@ -554,7 +556,8 @@ object AutoConfigHarvester {
         candidate: ServerCandidate,
         socksPort: Int,
         fragmentMode: Int = 0,
-        httpPort: Int = -1
+        httpPort: Int = -1,
+        adBlock: Boolean = false
     ): String? {
         return try {
             val raw = candidate.rawUri
@@ -758,6 +761,16 @@ object AutoConfigHarvester {
                     put("ip", JSONArray().put("10.10.34.0/24").put("2001:4188:2:600::/64"))
                     put("outboundTag", "block")
                 })
+            if (adBlock) {
+                val adDomains = JSONArray()
+                for (domain in AdBlock.DOMAINS) adDomains.put("domain:$domain")
+                rulesArr.put(JSONObject().apply {
+                    put("type", "field")
+                    put("domain", adDomains)
+                    put("outboundTag", "block")
+                })
+            }
+            rulesArr
                 .put(JSONObject().apply {
                     put("type", "field")
                     put("network", "udp")

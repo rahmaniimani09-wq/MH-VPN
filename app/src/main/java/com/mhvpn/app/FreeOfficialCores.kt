@@ -11,6 +11,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 object FreeOfficialCores {
@@ -78,10 +79,11 @@ object FreeOfficialCores {
         stopAll()
 
         val uri = configUri.trim()
+        val adBlock = AdBlock.isEnabled(context)
         if (SingBoxConfigBuilder.isSupportedUri(uri)) {
             onLog("🎯 اجرای کانفیگ شخصی با هستهٔ sing-box...")
             val socksPort = findFreeLocalPort()
-            val cfgJson = SingBoxConfigBuilder.buildConfig(uri, socksPort)
+            val cfgJson = SingBoxConfigBuilder.buildConfig(uri, socksPort, adBlock)
             if (cfgJson != null && SingBoxEngine.start(context, cfgJson, socksPort)) {
                 synchronized(coreLock) {
                     activeSocksPort = socksPort
@@ -113,7 +115,8 @@ object FreeOfficialCores {
             candidate = candidate,
             socksPort = socksPort,
             fragmentMode = 0,
-            httpPort = httpPort
+            httpPort = httpPort,
+            adBlock = adBlock
         ) ?: run {
             onLog("✕ این کانفیگ پشتیبانی نمی‌شود.")
             return -1
@@ -221,6 +224,8 @@ object FreeOfficialCores {
         val regionKey = preferredRegion.ifBlank { "ALL" }
         val prefs = context.getSharedPreferences(FAST_CACHE_PREFS, Context.MODE_PRIVATE)
         val poolPrefKey = "pool_SINGBOX_$regionKey"
+        val adBlock = AdBlock.isEnabled(context)
+        val balancerOn = NetworkSmartAnalyzer.isBalancerEnabled(context)
 
         if (!forceNextServer) {
             AutoConfigHarvester.pinnedServer?.let { pinned ->
@@ -228,7 +233,7 @@ object FreeOfficialCores {
                     onLog("🚀 تست مستقیم روی سرور انتخابی: ${pinned.country}...")
                     val reachable = AutoConfigHarvester.pingCandidate(pinned, context)
                     if (reachable != null) {
-                        val port = trySingleSingBoxCandidate(context, reachable, prefs, poolPrefKey, strictSpeed = false, onLog = onLog)
+                        val port = trySingleSingBoxCandidate(context, reachable, prefs, poolPrefKey, strictSpeed = false, onLog = onLog, adBlock = adBlock)
                         if (port > 0) {
                             AutoConfigHarvester.markAlive(reachable, context)
                             return port
@@ -241,6 +246,24 @@ object FreeOfficialCores {
 
         if (isAborted) return -1
 
+        // مسیر سریع: سرورهای تأییدشدهٔ ذخیره‌شده بدون خواندن دوبارهٔ فیدها (~۲ ثانیه).
+        val cachedAlive = aliveCached(prefs, poolPrefKey)
+        if (balancerOn && cachedAlive.size >= 2) {
+            val port = tryBalancer(context, cachedAlive.map { it.rawUri }, prefs, poolPrefKey, adBlock, onLog)
+            if (port > 0) return port
+            if (isAborted) return -1
+        }
+        for ((idx, cand) in cachedAlive.take(2).withIndex()) {
+            if (isAborted) return -1
+            onLog("⚡ تلاش سریع با سرور ذخیره‌شده #${idx + 1} (${cand.pingMs}ms)...")
+            val port = trySingleSingBoxCandidate(context, cand, prefs, poolPrefKey, strictSpeed = false, onLog = onLog, adBlock = adBlock)
+            if (port > 0) {
+                AutoConfigHarvester.markAlive(cand, context)
+                return port
+            }
+            AutoConfigHarvester.markDead(cand, context)
+        }
+
         // هر اتصال، فیدها را تازه می‌خواند؛ سرورهای ذخیره‌شده فقط آخرین راه برگشت‌اند.
         val candidates = AutoConfigHarvester.harvestAndRankServers(
             context = context,
@@ -249,6 +272,14 @@ object FreeOfficialCores {
             forceRefresh = true,
             onProgress = onLog
         )
+
+        if (balancerOn && candidates.size >= 2 && !isAborted) {
+            val port = tryBalancer(context, candidates.take(6).map { it.rawUri }, prefs, poolPrefKey, adBlock, onLog)
+            if (port > 0) return port
+            if (isAborted) return -1
+            onLog("⚠ بالانسر بالا نیامد؛ اتصال تک‌سروره امتحان می‌شود...")
+        }
+
         val attempted = HashSet<String>()
         for ((idx, cand) in candidates.take(12).withIndex()) {
             if (isAborted) return -1
@@ -256,7 +287,7 @@ object FreeOfficialCores {
             if (AutoConfigHarvester.isDead(cand)) continue
             if (!SingBoxConfigBuilder.isSupportedUri(cand.rawUri)) continue
             onLog("تست سرور تازهٔ توربو #${idx + 1}: ${cand.country}...")
-            val port = trySingleSingBoxCandidate(context, cand, prefs, poolPrefKey, strictSpeed = (idx < 4), onLog = onLog)
+            val port = trySingleSingBoxCandidate(context, cand, prefs, poolPrefKey, strictSpeed = (idx < 4), onLog = onLog, adBlock = adBlock)
             if (port > 0) {
                 AutoConfigHarvester.markAlive(cand, context)
                 return port
@@ -271,7 +302,7 @@ object FreeOfficialCores {
                 if (!attempted.add("${saved.host}:${saved.port}") || AutoConfigHarvester.isDead(saved, context)) continue
                 val cand = AutoConfigHarvester.pingCandidate(saved, context) ?: continue
                 onLog("تست نهایی سرور ذخیره‌شده #${idx + 1} (${cand.country})...")
-                val port = trySingleSingBoxCandidate(context, cand, prefs, poolPrefKey, strictSpeed = false, onLog = onLog)
+                val port = trySingleSingBoxCandidate(context, cand, prefs, poolPrefKey, strictSpeed = false, onLog = onLog, adBlock = adBlock)
                 if (port > 0) {
                     AutoConfigHarvester.markAlive(cand, context)
                     return port
@@ -290,13 +321,14 @@ object FreeOfficialCores {
         prefs: SharedPreferences,
         poolPrefKey: String,
         strictSpeed: Boolean,
-        onLog: (String) -> Unit
+        onLog: (String) -> Unit,
+        adBlock: Boolean = false
     ): Int {
         if (isAborted) return -1
         stopAll()
 
         val socksPort = findFreeLocalPort()
-        val cfgJson = SingBoxConfigBuilder.buildConfig(candidate.rawUri, socksPort) ?: return -1
+        val cfgJson = SingBoxConfigBuilder.buildConfig(candidate.rawUri, socksPort, adBlock) ?: return -1
 
         if (!SingBoxEngine.start(context, cfgJson, socksPort)) {
             SingBoxEngine.stop()
@@ -335,6 +367,96 @@ object FreeOfficialCores {
 
         stopAll()
         return -1
+    }
+
+    /**
+     * بالانسر چندسروره را بالا می‌آورد: چند سرور در یک گروه urltest قرار می‌گیرند تا
+     * هسته خودش سرور سالم را نگه دارد و در صورت افت، بدون قطعی سوییچ کند.
+     */
+    private fun tryBalancer(
+        context: Context,
+        uris: List<String>,
+        prefs: SharedPreferences,
+        poolPrefKey: String,
+        adBlock: Boolean,
+        onLog: (String) -> Unit
+    ): Int {
+        if (isAborted) return -1
+        val picked = uris.filter { SingBoxConfigBuilder.isSupportedUri(it) }
+            .distinct()
+            .take(5)
+        if (picked.size < 2) return -1
+
+        stopAll()
+        val socksPort = findFreeLocalPort()
+        val cfgJson = SingBoxConfigBuilder.buildBalancerConfig(
+            rawUris = picked,
+            localSocksPort = socksPort,
+            adblock = adBlock,
+            maxServers = 5
+        ) ?: return -1
+
+        if (!SingBoxEngine.start(context, cfgJson, socksPort)) {
+            SingBoxEngine.stop()
+            return -1
+        }
+        synchronized(coreLock) {
+            activeSocksPort = socksPort
+            activeHttpPort = -1
+        }
+
+        onLog("⚖ بالانسر ${picked.size} سروره فعال شد؛ تست عبور داده...")
+        try {
+            if (isAborted) {
+                stopAll()
+                return -1
+            }
+            val probe = SingBoxEngine.measureRealSpeedThroughSocks(socksPort)
+            if (probe.ok && !isAborted) {
+                synchronized(coreLock) {
+                    lastMeasuredPingMs = probe.realPingMs.coerceAtLeast(1L)
+                    activeServerCountry = "⚖ بالانسر ${picked.size} سروره"
+                }
+                saveWinnerToPool(prefs, poolPrefKey, picked.first())
+                val speedText = if (probe.speedKbps > 0) " • ${probe.speedKbps} KB/s" else ""
+                onLog("✓ بالانسر متصل شد (${probe.realPingMs}ms$speedText)")
+                return socksPort
+            }
+        } catch (_: Throwable) {
+        }
+
+        stopAll()
+        return -1
+    }
+
+    /** سرورهای تأییدشدهٔ ذخیره‌شده را با پینگ سریع بررسی می‌کند (بدون دریافت فید). */
+    private fun aliveCached(
+        prefs: SharedPreferences,
+        poolPrefKey: String
+    ): List<AutoConfigHarvester.ServerCandidate> {
+        val saved = loadSavedPool(prefs, poolPrefKey)
+            .mapNotNull { AutoConfigHarvester.parseCandidateOnly(it) }
+            .filter { !isAborted && SingBoxConfigBuilder.isSupportedUri(it.rawUri) }
+        if (saved.isEmpty()) return emptyList()
+        val executor = Executors.newFixedThreadPool(saved.size.coerceAtMost(8))
+        val futures = saved.map { candidate ->
+            executor.submit<AutoConfigHarvester.ServerCandidate?> {
+                AutoConfigHarvester.pingCandidate(candidate, null, 900)
+            }
+        }
+        executor.shutdown()
+        val alive = ArrayList<AutoConfigHarvester.ServerCandidate>()
+        for (future in futures) {
+            try {
+                future.get(1400, TimeUnit.MILLISECONDS)?.let { alive.add(it) }
+            } catch (_: Throwable) {
+            }
+        }
+        try {
+            executor.shutdownNow()
+        } catch (_: Throwable) {
+        }
+        return alive.sortedBy { it.pingMs }
     }
 
     /**
@@ -458,6 +580,7 @@ object FreeOfficialCores {
         val regionKey = preferredRegion.ifBlank { "ALL" }
         val prefs = context.getSharedPreferences(FAST_CACHE_PREFS, Context.MODE_PRIVATE)
         val poolPrefKey = "pool_${filterMode}_$regionKey"
+        val adBlock = AdBlock.isEnabled(context)
 
         val attempted = HashSet<String>()
 
@@ -470,7 +593,7 @@ object FreeOfficialCores {
                     onLog("تست مستقیم سرور انتخابی: ${pinned.country}...")
                     val reachable = AutoConfigHarvester.pingCandidate(pinned, context)
                     if (reachable != null) {
-                        val port = trySingleCandidateStable(reachable, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog)
+                        val port = trySingleCandidateStable(reachable, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog, adBlock = adBlock)
                         if (port > 0) {
                             AutoConfigHarvester.markAlive(reachable, context)
                             return port
@@ -480,6 +603,21 @@ object FreeOfficialCores {
                     onLog("سرور انتخابی پاسخ نداد؛ جستجوی سرورهای تازه...")
                 }
             }
+        }
+
+        if (isAborted) return -1
+
+        // مسیر سریع: سرورهای تأییدشدهٔ ذخیره‌شده بدون دریافت دوبارهٔ فیدها (~۲ ثانیه).
+        for ((idx, cand) in aliveCached(prefs, poolPrefKey).take(2).withIndex()) {
+            if (isAborted) return -1
+            if (!attempted.add("${cand.host}:${cand.port}") || AutoConfigHarvester.isDead(cand, context)) continue
+            onLog("⚡ تلاش سریع با سرور ذخیره‌شده #${idx + 1} (${cand.pingMs}ms)...")
+            val port = trySingleCandidateStable(cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog, adBlock = adBlock)
+            if (port > 0) {
+                AutoConfigHarvester.markAlive(cand, context)
+                return port
+            }
+            AutoConfigHarvester.markDead(cand, context)
         }
 
         if (isAborted) return -1
@@ -496,7 +634,7 @@ object FreeOfficialCores {
             if (isAborted) return -1
             if (!attempted.add("${cand.host}:${cand.port}") || AutoConfigHarvester.isDead(cand)) continue
             onLog("تست سرور تازه #${idx + 1}: ${cand.country} (${cand.pingMs}ms)...")
-            val port = trySingleCandidateStable(cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = (idx < 4), onLog = onLog)
+            val port = trySingleCandidateStable(cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = (idx < 4), onLog = onLog, adBlock = adBlock)
             if (port > 0) {
                 AutoConfigHarvester.markAlive(cand, context)
                 return port
@@ -518,7 +656,7 @@ object FreeOfficialCores {
                 if (isAborted) return -1
                 if (!attempted.add("${cand.host}:${cand.port}") || AutoConfigHarvester.isDead(cand)) continue
                 onLog("تست سرور جایگزین #${idx + 1}: ${cand.country}...")
-                val port = trySingleCandidateStable(cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog)
+                val port = trySingleCandidateStable(cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog, adBlock = adBlock)
                 if (port > 0) {
                     AutoConfigHarvester.markAlive(cand, context)
                     return port
@@ -535,7 +673,7 @@ object FreeOfficialCores {
                 if (!attempted.add("${saved.host}:${saved.port}") || AutoConfigHarvester.isDead(saved, context)) continue
                 val cand = AutoConfigHarvester.pingCandidate(saved, context) ?: continue
                 onLog("تست نهایی سرور ذخیره‌شده #${idx + 1} (${cand.country})...")
-                val port = trySingleCandidateStable(cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog)
+                val port = trySingleCandidateStable(cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog, adBlock = adBlock)
                 if (port > 0) {
                     AutoConfigHarvester.markAlive(cand, context)
                     return port
@@ -555,7 +693,8 @@ object FreeOfficialCores {
         prefs: SharedPreferences,
         poolPrefKey: String,
         strictSpeed: Boolean,
-        onLog: (String) -> Unit
+        onLog: (String) -> Unit,
+        adBlock: Boolean = false
     ): Int {
         if (isAborted) return -1
         stopAll()
@@ -568,7 +707,8 @@ object FreeOfficialCores {
             candidate = candidate,
             socksPort = socksPort,
             fragmentMode = fragmentMode,
-            httpPort = httpPort
+            httpPort = httpPort,
+            adBlock = adBlock
         ) ?: return -1
 
         val controller = startXrayController(json, vpnService) ?: return -1
@@ -585,8 +725,8 @@ object FreeOfficialCores {
                 return -1
             }
 
-            // دروازهٔ سریع: سرور مرده در حدود ۲.۵ ثانیه کنار می‌رود و معطل تست کامل نمی‌شود.
-            if (SingBoxEngine.tlsHandshakeThroughSocks(socksPort, "www.gstatic.com", 2500) < 0) {
+            // دروازهٔ سریع: سرور مرده زود کنار می‌رود و معطل تست کامل نمی‌شود.
+            if (SingBoxEngine.tlsHandshakeThroughSocks(socksPort, "www.gstatic.com", 3500) < 0) {
                 stopAll()
                 return -1
             }

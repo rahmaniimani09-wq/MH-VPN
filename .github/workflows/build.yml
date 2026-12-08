@@ -1,4 +1,4 @@
-name: Build MH VPN v2.0.9.9
+name: Build MH VPN v2.1.0
 
 on:
   push:
@@ -266,26 +266,27 @@ jobs:
 
       - name: Rename Release APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.0.9.9.apk
+          cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.1.0.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MH-VPN-v2.0.9.9
-          path: MH-VPN-v2.0.9.9.apk
+          name: MH-VPN-v2.1.0
+          path: MH-VPN-v2.1.0.apk
 
-      - name: Publish GitHub Release v2.0.9.9
+      - name: Publish GitHub Release v2.1.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.9.9
-          name: MH VPN v2.0.9.9
+          tag_name: v2.1.0
+          name: MH VPN v2.1.0
           body: |
-            - کانفیگ شخصی فقط با همان کانفیگ انتخابی وصل می‌شود؛ تغییر شبکه یا «سرور بعدی» آن را به موتورهای اصلی سوییچ نمی‌کند
-            - اتصال کانفیگ شخصی فقط پس از تأیید عبور داده از داخل تونل «متصل» اعلام می‌شود
-            - تغییر شبکه فقط پس از پایداری ۶ ثانیه‌ای اتصال را تازه می‌کند؛ قطع و وصل‌های مکرر کاهش یافته‌اند
-            - سرورهای بی‌پاسخ زودتر کنار گذاشته می‌شوند
-            - مجوز برنامه: GNU AGPL v3 (فایل LICENSE و NOTICE)
-            - نسخه 2.0.9.9 • نصب مستقیم روی نسخه قبلی با کلید امضای دائمی
-          files: MH-VPN-v2.0.9.9.apk
+            - بالانسر چندسروره: چند سرور در یک استخر urltest؛ در صورت افت سرور فعال، ترافیک بدون قطع شدن تونل روی سرور بعدی می‌رود
+            - تقسیم تونل: انتخاب برنامه‌هایی که از VPN عبور کنند یا نکنند
+            - کاشی تنظیمات سریع برای اتصال و قطع از نوار بالای گوشی
+            - اشتراک اینترنت VPN روی هات‌اسپات و شبکهٔ محلی با پروکسی HTTP / SOCKS5
+            - مسدودسازی تبلیغات در سطح شبکه، نمودار زندهٔ سرعت، لرزش و صدای اتصال
+            - اتصال سریع‌تر با سرورهای تأییدشدهٔ ذخیره‌شده و نمایش سرعت و پینگ در نوتیفیکیشن
+            - نسخه 2.1.0 • نصب مستقیم روی نسخه قبلی با کلید امضای دائمی
+          files: MH-VPN-v2.1.0.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
