@@ -416,7 +416,14 @@ class MainActivity : AppCompatActivity() {
         val engineCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = roundedBg(Color.parseColor("#192236"), 20, Color.parseColor("#2E3B55"))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#1F3150"), Color.parseColor("#17243B"))
+            ).apply {
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), Color.parseColor("#3A4D70"))
+            }
+            elevation = dp(3).toFloat()
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -533,12 +540,14 @@ class MainActivity : AppCompatActivity() {
 
         btnConnectOuter = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(dp(176), dp(176), Gravity.CENTER)
-            background = GradientDrawable().apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#5D65E9"), Color.parseColor("#2775CE"))
+            ).apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#1E293B"))
-                setStroke(dp(4), Color.parseColor("#64748B"))
+                setStroke(dp(4), Color.parseColor("#B9C0FF"))
             }
-            elevation = dp(10).toFloat()
+            elevation = dp(12).toFloat()
             setOnClickListener {
                 animate().cancel()
                 animate().scaleX(0.96f).scaleY(0.96f).setDuration(85).withEndAction {
@@ -568,7 +577,14 @@ class MainActivity : AppCompatActivity() {
         val statsCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(10), dp(14), dp(10), dp(14))
-            background = roundedBg(Color.parseColor("#192236"), 18, Color.parseColor("#2E3B55"))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#182740"), Color.parseColor("#171E34"))
+            ).apply {
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#33445F"))
+            }
+            elevation = dp(2).toFloat()
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -577,7 +593,7 @@ class MainActivity : AppCompatActivity() {
 
         val (downBox, downTv) = createStatCell("↓ دانلود", "0 B/s", "#34D399")
         val (upBox, upTv) = createStatCell("↑ آپلود", "0 B/s", "#60A5FA")
-        val (pingBox, pingTv) = createStatCell("تأخیر تونل", "—", "#FBBF24")
+        val (pingBox, pingTv) = createStatCell("اتصال TCP تونل", "—", "#FBBF24")
         val (timeBox, timeTv) = createStatCell("زمان", "00:00", "#C084FC")
         tvDownSpeed = downTv
         tvUpSpeed = upTv
@@ -602,14 +618,112 @@ class MainActivity : AppCompatActivity() {
         statsCard.addView(timeBox)
         container.addView(statsCard)
 
+        val diagnosticsCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#282B59"), Color.parseColor("#1C2945"), Color.parseColor("#17233A"))
+            ).apply {
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#495783"))
+            }
+            elevation = dp(3).toFloat()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(14) }
+        }
+        val diagnosticsTop = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val diagnosticsTitle = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        diagnosticsTitle.addView(TextView(this).apply {
+            text = "NETWORK INTELLIGENCE"
+            textSize = 9f
+            letterSpacing = 0.12f
+            setTextColor(Color.parseColor("#A5B4FC"))
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        diagnosticsTitle.addView(TextView(this).apply {
+            text = "عیب‌یابی هوشمند اینترنت"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(3), 0, 0)
+        })
+        diagnosticsTop.addView(diagnosticsTitle)
+        diagnosticsTop.addView(TextView(this).apply {
+            text = "۰۱"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#D6D9FF"))
+            background = roundedBg(Color.parseColor("#373B70"), 12)
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(34))
+        })
+        diagnosticsCard.addView(diagnosticsTop)
+        diagnosticsCard.addView(TextView(this).apply {
+            text = "تاخیر، نوسان، DNS و سرعت را با چند نمونه بررسی کن."
+            textSize = 11f
+            setTextColor(Color.parseColor("#A5B3CC"))
+            setPadding(0, dp(6), 0, dp(12))
+        })
+        diagnosticsCard.addView(TextView(this).apply {
+            text = "شروع تحلیل  →"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#7169EF"), Color.parseColor("#4785E9"))
+            ).apply { cornerRadius = dp(13).toFloat() }
+            setOnClickListener { showSmartDiagnosticsDialog() }
+        })
+        container.addView(diagnosticsCard)
+
+        val chartCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(8))
+            background = roundedBg(Color.parseColor("#131D30"), 18, Color.parseColor("#2D3B56"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(14) }
+        }
+        val chartHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val chartTitle = TextView(this).apply {
+            text = "ترافیک زنده"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#E8EEF9"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        chartHeader.addView(chartTitle)
+        chartHeader.addView(TextView(this).apply {
+            text = "● دانلود   ● آپلود"
+            textSize = 9f
+            setTextColor(Color.parseColor("#A6B4CD"))
+        })
+        chartCard.addView(chartHeader)
         speedChartView = SpeedChartView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(84)
-            ).apply { bottomMargin = dp(14) }
-            background = roundedBg(Color.parseColor("#131B2E"), 16, Color.parseColor("#25314B"))
+                dp(88)
+            )
+            background = roundedBg(Color.parseColor("#10192A"), 13)
         }
-        container.addView(speedChartView)
+        chartCard.addView(speedChartView)
+        container.addView(chartCard)
 
         val logCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -814,7 +928,7 @@ class MainActivity : AppCompatActivity() {
                 if (::speedChartView.isInitialized) {
                     speedChartView.push(MhVpnService.rxSpeedBps, MhVpnService.txSpeedBps)
                 }
-                tvPingValue.text = if (MhVpnService.livePingMs > 0) "${MhVpnService.livePingMs}ms" else "—"
+                tvPingValue.text = if (MhVpnService.livePingMs > 0) "TCP ${MhVpnService.livePingMs}ms" else "—"
                 tvTimerValue.text = formatElapsed(MhVpnService.connectedSinceMs)
 
                 val sessionTs = MhVpnService.connectedSinceMs
@@ -2125,158 +2239,510 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSettingsHubDialog() {
-        val items = arrayOf(
-            "🧩 تقسیم تونل (انتخاب برنامه‌ها)",
-            "📡 اشتراک با کامپیوتر (هات‌اسپات)",
-            "⚖ بالانسر چندسروره",
-            "🛡 مسدودسازی تبلیغات",
-            "🔄 تازه‌سازی خودکار سرورها",
-            "🎚 لرزش و صدای اتصال",
-            "🦊 موتورها، Firefox، DNSTT و DNS"
+        data class SettingEntry(val icon: String, val title: String, val description: String, val action: () -> Unit)
+        val items = listOf(
+            SettingEntry("🧩", "تقسیم تونل", "انتخاب برنامه‌هایی که از VPN عبور کنند") { showSplitTunnelDialog() },
+            SettingEntry("📡", "اشتراک با کامپیوتر", "استفاده از تونل روی شبکهٔ محلی") { showLanShareDialog() },
+            SettingEntry("⚖", "بالانسر چندسروره", "انتخاب خودکار مسیر سالم‌تر") { showBalancerDialog() },
+            SettingEntry("🛡", "مسدودسازی تبلیغات", "فیلتر تبلیغات و ردیاب‌ها") { showAdBlockDialog() },
+            SettingEntry("↻", "تازه‌سازی سرورها", "به‌روزرسانی خودکار فهرست سرورها") { showAutoRefreshDialog() },
+            SettingEntry("◖))", "لرزش و صدای اتصال", "تنظیم بازخورد هنگام اتصال و قطع") { showFeedbackSettingsDialog() },
+            SettingEntry("⚙", "موتورها و DNS", "Firefox، DNSTT و تنظیمات DNS") { showModernSettingsDialog() }
         )
-        AlertDialog.Builder(this)
-            .setTitle("⚙️ تنظیمات")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> showSplitTunnelDialog()
-                    1 -> showLanShareDialog()
-                    2 -> showBalancerDialog()
-                    3 -> showAdBlockDialog()
-                    4 -> showAutoRefreshDialog()
-                    5 -> showFeedbackSettingsDialog()
-                    else -> showModernSettingsDialog()
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(17), dp(18), dp(17), dp(14))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#131D32"), Color.parseColor("#0D1424"))
+            ).apply {
+                cornerRadius = dp(26).toFloat()
+                setStroke(dp(1), Color.parseColor("#344260"))
+            }
+        }
+        val heading = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleBlock.addView(TextView(this).apply {
+            text = "PREFERENCES"
+            textSize = 9f
+            letterSpacing = 0.14f
+            setTextColor(Color.parseColor("#A5B4FC"))
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        titleBlock.addView(TextView(this).apply {
+            text = "تنظیمات"
+            textSize = 21f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(3), 0, 0)
+        })
+        heading.addView(titleBlock)
+        heading.addView(TextView(this).apply {
+            text = "×"
+            textSize = 24f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#C6D1E5"))
+            background = roundedBg(Color.parseColor("#202B43"), 14, Color.parseColor("#3C4B6A"))
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+            setOnClickListener { dialog.dismiss() }
+        })
+        page.addView(heading)
+        page.addView(TextView(this).apply {
+            text = "مدیریت قابلیت‌های اتصال در یکجا"
+            textSize = 12f
+            setTextColor(Color.parseColor("#8F9EB8"))
+            setPadding(0, dp(5), 0, dp(14))
+        })
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for ((icon, title, description, action) in items) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(11), dp(11), dp(11), dp(11))
+                background = roundedBg(Color.parseColor("#18243A"), 17, Color.parseColor("#2A3955"))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+                setOnClickListener {
+                    dialog.dismiss()
+                    action()
                 }
             }
-            .setNegativeButton("بستن", null)
-            .show()
+            row.addView(TextView(this).apply {
+                text = icon
+                textSize = 20f
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#B8C4FF"))
+                background = roundedBg(Color.parseColor("#273458"), 13)
+                layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(11) }
+            })
+            val copy = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            copy.addView(TextView(this).apply {
+                text = title
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE)
+            })
+            copy.addView(TextView(this).apply {
+                text = description
+                textSize = 10.5f
+                setTextColor(Color.parseColor("#8291AB"))
+                setPadding(0, dp(3), 0, 0)
+            })
+            row.addView(copy)
+            row.addView(TextView(this).apply {
+                text = "‹"
+                textSize = 24f
+                setTextColor(Color.parseColor("#7787A2"))
+                setPadding(dp(5), 0, dp(2), 0)
+            })
+            list.addView(row)
+        }
+        scroll.addView(list)
+        page.addView(scroll)
+        page.addView(TextView(this).apply {
+            text = "بستن"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#8E9BB1"))
+            setPadding(dp(12), dp(10), dp(12), dp(2))
+            setOnClickListener { dialog.dismiss() }
+        })
+
+        dialog.setContentView(page)
+        dialog.setCancelable(true)
+        dialog.show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.92).toInt(),
+            (resources.displayMetrics.heightPixels * 0.82).toInt()
+        )
     }
 
     private fun showSmartDiagnosticsDialog() {
-        val status = TextView(this).apply {
-            text = "در حال آغاز..."
-            textSize = 13f
-            setTextColor(Color.parseColor("#CBD5E1"))
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(12), dp(8), dp(8))
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(20), dp(22), dp(20), dp(18))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#121B31"), Color.parseColor("#0D1425"))
+            ).apply {
+                cornerRadius = dp(28).toFloat()
+                setStroke(dp(1), Color.parseColor("#344260"))
+            }
         }
+
+        val brand = TextView(this).apply {
+            text = "MH  /  NETWORK LAB"
+            textSize = 10f
+            letterSpacing = 0.12f
+            setTextColor(Color.parseColor("#A5B4FC"))
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        page.addView(brand)
+        page.addView(TextView(this).apply {
+            text = "تحلیل عمیق اینترنت"
+            textSize = 23f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(5), 0, dp(4))
+        })
+        page.addView(TextView(this).apply {
+            text = "سنجش چندنمونه‌ای اتصال، پایداری، TLS، DNS و سرعت دانلود"
+            textSize = 12f
+            setTextColor(Color.parseColor("#9BAAC4"))
+            setLineSpacing(dp(3).toFloat(), 1f)
+            setPadding(0, 0, 0, dp(18))
+        })
+
+        val scanCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(18), dp(18), dp(16))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#263766"), Color.parseColor("#20214A"), Color.parseColor("#17233A"))
+            ).apply {
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), Color.parseColor("#53658F"))
+            }
+        }
+        scanCard.addView(TextView(this).apply {
+            text = "◉   اسکن زندهٔ شبکه"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        val status = TextView(this).apply {
+            text = "آماده‌سازی آزمون‌ها..."
+            textSize = 13f
+            setTextColor(Color.parseColor("#D5DEF2"))
+            setPadding(0, dp(14), 0, dp(8))
+        }
+        scanCard.addView(status)
+
         val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             isIndeterminate = false
             max = 100
             progress = 0
-            progressDrawable?.setTint(Color.parseColor("#8B5CF6"))
+            progressDrawable?.setTint(Color.parseColor("#8B9BFF"))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(6)
-            ).apply { topMargin = dp(4); bottomMargin = dp(12) }
+                dp(7)
+            ).apply { topMargin = dp(2); bottomMargin = dp(8) }
         }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(4), dp(22), dp(4))
-            addView(status)
-            addView(progress)
+        scanCard.addView(progress)
+        val percent = TextView(this).apply {
+            text = "۰٪"
+            textSize = 11f
+            setTextColor(Color.parseColor("#A5B4FC"))
+            gravity = Gravity.END
         }
-        val progressDialog = AlertDialog.Builder(this)
-            .setTitle("🔬 تست دقیق اینترنت")
-            .setView(content)
-            .setCancelable(false)
-            .create()
-        progressDialog.show()
+        scanCard.addView(percent)
+        page.addView(scanCard)
+
+        page.addView(TextView(this).apply {
+            text = "میانهٔ نمونه‌ها برای کاهش اثر جهش‌های لحظه‌ای محاسبه می‌شود. تأخیر تونل از اتصال TCP سنجیده می‌شود، نه از زمان بارگذاری صفحه."
+            textSize = 11f
+            setTextColor(Color.parseColor("#8291AB"))
+            setLineSpacing(dp(3).toFloat(), 1f)
+            setPadding(dp(2), dp(14), dp(2), dp(16))
+        })
+
+        val close = TextView(this).apply {
+            text = "بستن"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#C7D2FE"))
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            background = roundedBg(Color.parseColor("#222B43"), 14, Color.parseColor("#3B4968"))
+            setOnClickListener { dialog.dismiss() }
+        }
+        page.addView(close)
+
+        dialog.setContentView(page)
+        dialog.setCancelable(true)
+        dialog.show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.92).toInt(),
+            (resources.displayMetrics.heightPixels * 0.72).toInt()
+        )
 
         bgExecutor.execute {
-            val report = NetworkSmartAnalyzer.runFullDiagnostics(this) { step, percent ->
-                mainHandler.post {
-                    status.text = "$step ($percent%)"
-                    progress.progress = percent
+            val report = try {
+                NetworkSmartAnalyzer.runFullDiagnostics(this) { step, value ->
+                    mainHandler.post {
+                        if (dialog.isShowing) {
+                            status.text = step
+                            progress.progress = value
+                            percent.text = "$value٪"
+                        }
+                    }
                 }
+            } catch (_: Throwable) {
+                null
             }
             mainHandler.post {
-                progressDialog.dismiss()
-                showDiagnosticsReportDialog(report)
+                if (isFinishing || isDestroyed || !dialog.isShowing) return@post
+                if (report == null) {
+                    status.text = "تست کامل نشد؛ اتصال اینترنت را بررسی و دوباره تلاش کن."
+                    progress.progress = 0
+                    percent.text = "—"
+                } else {
+                    dialog.dismiss()
+                    showDiagnosticsReportDialog(report)
+                }
             }
         }
     }
 
     private fun showDiagnosticsReportDialog(report: NetworkSmartAnalyzer.DiagnosticsReport) {
-        val root = LinearLayout(this).apply {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setPadding(dp(16), dp(16), dp(16), dp(14))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#111B30"), Color.parseColor("#0C1322"))
+            ).apply {
+                cornerRadius = dp(26).toFloat()
+                setStroke(dp(1), Color.parseColor("#344260"))
+            }
         }
-        root.addView(TextView(this).apply {
-            text = report.verdictTitle
-            textSize = 16f
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        val titleBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleBlock.addView(TextView(this).apply {
+            text = "NETWORK REPORT"
+            textSize = 9.5f
+            letterSpacing = 0.14f
+            setTextColor(Color.parseColor("#A5B4FC"))
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(levelColor(report.verdictLevel))
-            setPadding(0, 0, 0, dp(4))
         })
-        root.addView(TextView(this).apply {
+        titleBlock.addView(TextView(this).apply {
+            text = "گزارش هوشمند شبکه"
+            textSize = 19f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(3), 0, 0)
+        })
+        header.addView(titleBlock)
+        header.addView(TextView(this).apply {
+            text = "×"
+            textSize = 24f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#C6D1E5"))
+            background = roundedBg(Color.parseColor("#202B43"), 14, Color.parseColor("#3C4B6A"))
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+            setOnClickListener { dialog.dismiss() }
+        })
+        page.addView(header)
+
+        val verdictColors = when (report.verdictLevel) {
+            NetworkSmartAnalyzer.Level.GOOD -> intArrayOf(Color.parseColor("#12483F"), Color.parseColor("#183B4A"))
+            NetworkSmartAnalyzer.Level.WARN -> intArrayOf(Color.parseColor("#55401C"), Color.parseColor("#352C38"))
+            NetworkSmartAnalyzer.Level.BAD -> intArrayOf(Color.parseColor("#522B3B"), Color.parseColor("#30223A"))
+            NetworkSmartAnalyzer.Level.INFO -> intArrayOf(Color.parseColor("#263B64"), Color.parseColor("#242D50"))
+        }
+        val verdict = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, verdictColors).apply {
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), levelColor(report.verdictLevel))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(14); bottomMargin = dp(10) }
+        }
+        verdict.addView(TextView(this).apply {
+            text = "●  نتیجهٔ تحلیل"
+            textSize = 10.5f
+            setTextColor(levelColor(report.verdictLevel))
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        verdict.addView(TextView(this).apply {
+            text = report.verdictTitle
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(5), 0, dp(4))
+        })
+        verdict.addView(TextView(this).apply {
             text = report.reason
             textSize = 12f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, 0, 0, dp(10))
+            setTextColor(Color.parseColor("#D0D9E9"))
+            setLineSpacing(dp(3).toFloat(), 1f)
         })
+        page.addView(verdict)
 
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+        val metricsColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(2), 0, dp(6))
+        }
         var lastGroup = ""
-        for (m in report.metrics) {
-            if (m.group != lastGroup) {
-                lastGroup = m.group
-                root.addView(TextView(this).apply {
-                    text = m.group
+        for (metric in report.metrics) {
+            if (metric.group != lastGroup) {
+                lastGroup = metric.group
+                metricsColumn.addView(TextView(this).apply {
+                    text = when (metric.group) {
+                        "تأخیر" -> "◌   تأخیر و پایداری"
+                        "کیفیت" -> "↗   کیفیت و سرعت"
+                        "DNS" -> "⌁   سامانهٔ نام دامنه"
+                        else -> "◉   ${metric.group}"
+                    }
                     textSize = 12f
                     typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(Color.parseColor("#7DD3FC"))
-                    setPadding(0, dp(10), 0, dp(4))
+                    setTextColor(Color.parseColor("#9EAECA"))
+                    setPadding(dp(2), dp(12), dp(2), dp(7))
                 })
             }
-            val row = LinearLayout(this).apply {
+            val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10), dp(8), dp(10), dp(8))
-                background = roundedBg(Color.parseColor("#1B253B"), 12)
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+                setPadding(dp(12), dp(11), dp(12), dp(11))
+                background = roundedBg(Color.parseColor("#172238"), 16, Color.parseColor("#2A3955"))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(6) }
+                ).apply { bottomMargin = dp(7) }
             }
-            val labels = LinearLayout(this).apply {
+            val marker = View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(levelColor(metric.level))
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(10) }
+            }
+            card.addView(marker)
+            val copy = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
-            labels.addView(TextView(this).apply {
-                text = m.title
-                textSize = 13f
-                setTextColor(Color.WHITE)
+            copy.addView(TextView(this).apply {
+                text = metric.title
+                textSize = 12.5f
+                setTextColor(Color.parseColor("#E8EEF9"))
+                typeface = Typeface.DEFAULT_BOLD
             })
-            if (m.hint.isNotBlank()) {
-                labels.addView(TextView(this).apply {
-                    text = m.hint
-                    textSize = 10.5f
-                    setTextColor(Color.parseColor("#64748B"))
+            if (metric.hint.isNotBlank()) {
+                copy.addView(TextView(this).apply {
+                    text = metric.hint
+                    textSize = 9.5f
+                    setTextColor(Color.parseColor("#8291AB"))
+                    setPadding(0, dp(3), 0, 0)
                 })
             }
-            row.addView(labels)
-            row.addView(TextView(this).apply {
-                text = m.value
-                textSize = 13f
+            card.addView(copy)
+            card.addView(TextView(this).apply {
+                text = metric.value
+                textSize = 14f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(levelColor(m.level))
+                gravity = Gravity.CENTER_VERTICAL
+                setTextColor(levelColor(metric.level))
+                setPadding(dp(8), 0, 0, 0)
             })
-            root.addView(row)
+            metricsColumn.addView(card)
         }
+        metricsColumn.addView(TextView(this).apply {
+            text = "زمان‌های تأخیر، اتصال TCP به مقصد را می‌سنجند؛ پینگ ICMP نیستند. نتیجه با VPN روشن، وضعیت مسیر فعال را بازتاب می‌دهد."
+            textSize = 10f
+            setTextColor(Color.parseColor("#7787A2"))
+            setLineSpacing(dp(2).toFloat(), 1f)
+            setPadding(dp(2), dp(8), dp(2), dp(4))
+        })
+        scroll.addView(metricsColumn)
+        page.addView(scroll)
 
-        AlertDialog.Builder(this)
-            .setTitle("نتیجهٔ تست اینترنت")
-            .setView(ScrollView(this).apply { addView(root) })
-            .setPositiveButton("اعمال تنظیمات پیشنهادی") { _, _ ->
-                NetworkSmartAnalyzer.setSavedEngineMode(this, report.recommendedEngine)
-                NetworkSmartAnalyzer.setXrayFragmentMode(this, report.recommendedFragment)
-                NetworkSmartAnalyzer.setLanternFragmentMode(this, report.recommendedFragment)
-                NetworkSmartAnalyzer.setCustomDns(this, report.recommendedDns)
+        val apply = TextView(this).apply {
+            text = "اعمال پیشنهادها"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#7068F5"), Color.parseColor("#4185F4"))
+            ).apply { cornerRadius = dp(15).toFloat() }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+            setOnClickListener {
+                NetworkSmartAnalyzer.setSavedEngineMode(this@MainActivity, report.recommendedEngine)
+                NetworkSmartAnalyzer.setXrayFragmentMode(this@MainActivity, report.recommendedFragment)
+                NetworkSmartAnalyzer.setLanternFragmentMode(this@MainActivity, report.recommendedFragment)
+                NetworkSmartAnalyzer.setCustomDns(this@MainActivity, report.recommendedDns)
+                dialog.dismiss()
                 refreshUiState()
-                Toast.makeText(this, "تنظیمات پیشنهادی اعمال شد ✓", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "تنظیمات پیشنهادی اعمال شد", Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("بستن", null)
-            .show()
+        }
+        page.addView(apply)
+        page.addView(TextView(this).apply {
+            text = "بستن"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#8E9BB1"))
+            setPadding(dp(12), dp(9), dp(12), dp(2))
+            setOnClickListener { dialog.dismiss() }
+        })
+
+        dialog.setContentView(page)
+        dialog.setCancelable(true)
+        dialog.show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.94).toInt(),
+            (resources.displayMetrics.heightPixels * 0.88).toInt()
+        )
     }
 
     private fun levelColor(level: NetworkSmartAnalyzer.Level): Int = when (level) {

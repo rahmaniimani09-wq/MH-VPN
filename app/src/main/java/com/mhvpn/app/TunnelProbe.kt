@@ -1,56 +1,50 @@
 package com.mhvpn.app
 
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.util.concurrent.TimeUnit
+import java.net.Socket
 
 /**
- * اندازه‌گیری تأخیر واقعی (RTT) از داخل تونل.
- *
- * هر نمونه یک درخواست HEAD سبک است که روی همان اتصال keep-alive فرستاده می‌شود.
- * اولین درخواست فقط اتصال را می‌سازد و اندازه‌گیری نمی‌شود، پس عدد نهایی زمان
- * رفت‌وبرگشت است، نه زمان ساخت تونل. میانهٔ نمونه‌ها برگردانده می‌شود تا یک جهش
- * تصادفی عدد را خراب نکند. اگر تونل جواب ندهد، -1 برمی‌گردد.
+ * اندازه‌گیری زمان برقراری اتصال TCP از داخل SOCKS تونل.
+ * TLS و زمان پاسخ HTTP وارد عدد نمی‌شوند؛ از چند نمونهٔ موفق میانه گرفته می‌شود.
  */
 object TunnelProbe {
 
-    private const val PROBE_URL = "https://www.gstatic.com/generate_204"
+    private val TARGETS = listOf("1.1.1.1", "8.8.8.8", "9.9.9.9")
 
-    fun measureRtt(socksPort: Int, samples: Int = 3, timeoutMs: Long = 3000L): Long {
+    fun measureRtt(socksPort: Int, samples: Int = 5, timeoutMs: Long = 1800L): Long {
         if (socksPort <= 0 || samples <= 0) return -1L
-        val client = OkHttpClient.Builder()
-            .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort)))
-            .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-            .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-            .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-            .callTimeout(timeoutMs * 2, TimeUnit.MILLISECONDS)
-            .retryOnConnectionFailure(false)
-            .build()
-        val request = Request.Builder().url(PROBE_URL).head().build()
-        return try {
-            // نمونهٔ اول فقط اتصال keep-alive را می‌سازد؛ اگر این هم شکست بخورد، تونل زنده نیست.
-            client.newCall(request).execute().use { resp ->
-                if (resp.code !in 200..399) return -1L
-            }
+        val minimumSuccesses = minOf(samples, 3)
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort))
+        for (target in TARGETS) {
             val values = ArrayList<Long>(samples)
             repeat(samples) {
-                val start = System.nanoTime()
-                try {
-                    client.newCall(request).execute().use { resp ->
-                        if (resp.code in 200..399) {
-                            values.add(((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L))
-                        }
-                    }
-                } catch (_: Throwable) {
-                }
+                val measured = measureTcpConnect(proxy, target, timeoutMs)
+                if (measured > 0L) values.add(measured)
             }
-            if (values.isEmpty()) -1L else values.sorted()[values.size / 2]
+            if (values.size >= minimumSuccesses) {
+                val sorted = values.sorted()
+                val middle = sorted.size / 2
+                return if (sorted.size % 2 == 0) {
+                    ((sorted[middle - 1].toDouble() + sorted[middle].toDouble()) / 2.0).toLong()
+                } else sorted[middle]
+            }
+        }
+        return -1L
+    }
+
+    private fun measureTcpConnect(proxy: Proxy, target: String, timeoutMs: Long): Long {
+        return try {
+            val start = System.nanoTime()
+            Socket(proxy).use { socket ->
+                socket.connect(
+                    InetSocketAddress(target, 443),
+                    timeoutMs.toInt().coerceAtLeast(1)
+                )
+            }
+            ((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L)
         } catch (_: Throwable) {
             -1L
-        } finally {
-            client.connectionPool.evictAll()
         }
     }
 }

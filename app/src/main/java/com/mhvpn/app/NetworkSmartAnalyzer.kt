@@ -156,9 +156,24 @@ object NetworkSmartAnalyzer {
             }
         }
         if (values.isEmpty()) return Series(0, attempted, -1L, 0L)
-        val sorted = values.sorted()
         val jitter = if (values.size >= 2) values.zipWithNext { a, b -> abs(a - b) }.average().toLong() else 0L
-        return Series(values.size, attempted, sorted[sorted.size / 2], jitter)
+        return Series(values.size, attempted, medianLong(values), jitter)
+    }
+
+    private fun medianLong(values: List<Long>): Long {
+        val sorted = values.sorted()
+        val middle = sorted.size / 2
+        return if (sorted.size % 2 == 0) {
+            ((sorted[middle - 1].toDouble() + sorted[middle].toDouble()) / 2.0).toLong()
+        } else sorted[middle]
+    }
+
+    private fun medianDouble(values: List<Double>): Double {
+        val sorted = values.sorted()
+        val middle = sorted.size / 2
+        return if (sorted.size % 2 == 0) {
+            (sorted[middle - 1] + sorted[middle]) / 2.0
+        } else sorted[middle]
     }
 
     private fun resolveAddresses(host: String, timeoutMs: Int): Array<InetAddress> {
@@ -221,18 +236,18 @@ object NetworkSmartAnalyzer {
         metrics.add(Metric("DNS", "DNS دامنه خارجی", msText(dnsIntl), levelLow(dnsIntl, 120L, 300L), systemDnsHint))
 
         onStep("اندازه‌گیری تأخیر داخلی...", 30)
-        val domestic = tcpSeries(listOf("aparat.com", "digikala.com"), 443, 6, 2000)
+        val domestic = tcpSeries(listOf("aparat.com", "digikala.com"), 443, 8, 1800)
         metrics.add(latencyMetric("تأخیر", "تأخیر داخلی", domestic, 150L, 400L))
         metrics.add(jitterMetric("تأخیر", "نوسان داخلی", domestic))
 
         onStep("اندازه‌گیری مسیر بین‌الملل...", 45)
-        val intl = tcpSeries(listOf("1.1.1.1", "www.gstatic.com"), 443, 6, 2500)
+        val intl = tcpSeries(listOf("1.1.1.1", "www.gstatic.com"), 443, 8, 2200)
         metrics.add(latencyMetric("تأخیر", "تأخیر بین‌الملل", intl, 200L, 500L))
         metrics.add(jitterMetric("تأخیر", "نوسان بین‌الملل", intl))
         metrics.add(failureMetric("تأخیر", "عدم پاسخ نمونه‌های بین‌الملل", intl))
 
         onStep("بررسی TLS و گواهی...", 60)
-        val tls = tlsSeries(listOf("www.cloudflare.com", "www.gstatic.com", "www.youtube.com"), 3, 3500)
+        val tls = tlsSeries(listOf("www.cloudflare.com", "www.gstatic.com", "www.youtube.com"), 5, 3000)
         metrics.add(
             Metric(
                 "کیفیت", "TCP + هندشیک TLS", msText(tls.medianMs), levelLow(tls.medianMs, 400L, 1000L),
@@ -240,25 +255,33 @@ object NetworkSmartAnalyzer {
             )
         )
 
-        onStep("اندازه‌گیری سرعت دانلود...", 75)
-        val mbps = downloadMbps("https://speed.cloudflare.com/__down?bytes=1048576", 8000)
+        val downloadSamples = ArrayList<Double>(3)
+        repeat(3) { index ->
+            onStep("اندازه‌گیری سرعت دانلود (${index + 1} از ۳)...", 70 + index * 5)
+            val sample = downloadMbps(
+                "https://speed.cloudflare.com/__down?bytes=1048576&probe=${System.nanoTime()}",
+                8000
+            )
+            if (sample > 0.0) downloadSamples.add(sample)
+        }
+        val mbps = if (downloadSamples.size >= 2) medianDouble(downloadSamples) else -1.0
         metrics.add(
             Metric(
                 "کیفیت", "سرعت دانلود",
-                if (mbps < 0) "ناموفق" else String.format(Locale.US, "%.1f Mbps", mbps),
+                if (mbps < 0) "دادهٔ کافی نیست" else String.format(Locale.US, "%.1f Mbps", mbps),
                 when {
-                    mbps < 0 -> Level.BAD
+                    mbps < 0 -> Level.INFO
                     mbps >= 10.0 -> Level.GOOD
                     mbps >= 2.0 -> Level.WARN
                     else -> Level.BAD
                 },
-                "نمونهٔ ۱ مگابایتی"
+                "میانهٔ ${downloadSamples.size} از ۳ نمونهٔ ۱ مگابایتی"
             )
         )
 
         onStep("مقایسه DNSها...", 88)
         val dnsResults = listOf("1.1.1.1", "8.8.8.8", "9.9.9.9", "94.140.14.14").map { dns ->
-            dns to series(3) { dnsQueryMs(dns, "www.cloudflare.com", 1500) }
+            dns to series(5) { dnsQueryMs(dns, "www.cloudflare.com", 1200) }
         }
         for ((dns, result) in dnsResults) {
             metrics.add(

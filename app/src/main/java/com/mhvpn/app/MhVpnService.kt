@@ -240,21 +240,21 @@ class MhVpnService : VpnService() {
             5 -> {
                 val email = FirefoxVpnEngine.getSavedEmail(this)
                 activeServerLabel = if (email.isNotBlank()) "🦊 Firefox ($email)" else "🦊 Firefox VPN"
-                val measured = TunnelProbe.measureRtt(socksPort, samples = 3, timeoutMs = 3000L)
+                val measured = TunnelProbe.measureRtt(socksPort, samples = 5, timeoutMs = 1800L)
                 livePingMs = if (measured > 0) measured else 0L
                 FreeOfficialCores.lastMeasuredPingMs = livePingMs
                 FreeOfficialCores.activeServerCountry = activeServerLabel
             }
             6 -> {
                 activeServerLabel = "⚡ Aether (Cloudflare WARP)"
-                val measured = TunnelProbe.measureRtt(socksPort, samples = 3, timeoutMs = 3000L)
+                val measured = TunnelProbe.measureRtt(socksPort, samples = 5, timeoutMs = 1800L)
                 livePingMs = if (measured > 0) measured else 0L
                 FreeOfficialCores.lastMeasuredPingMs = livePingMs
                 FreeOfficialCores.activeServerCountry = activeServerLabel
             }
             else -> {
                 activeServerLabel = FreeOfficialCores.activeServerCountry
-                val measured = TunnelProbe.measureRtt(socksPort, samples = 3, timeoutMs = 3000L)
+                val measured = TunnelProbe.measureRtt(socksPort, samples = 5, timeoutMs = 1800L)
                 livePingMs = if (measured > 0) measured else 0L
                 FreeOfficialCores.lastMeasuredPingMs = livePingMs
             }
@@ -435,7 +435,7 @@ class MhVpnService : VpnService() {
                     Thread({
                         try {
                             if (currentState == STATE_CONNECTED && port > 0) {
-                                val probeMs = TunnelProbe.measureRtt(port, samples = 2, timeoutMs = 3000L)
+                                val probeMs = TunnelProbe.measureRtt(port, samples = 5, timeoutMs = 1800L)
                                 if (probeMs > 0) {
                                     consecutiveProbeFailures = 0
                                     FreeOfficialCores.lastMeasuredPingMs = probeMs
@@ -543,8 +543,8 @@ class MhVpnService : VpnService() {
     private fun notifStatusText(): String {
         val down = formatNotifSpeed(rxSpeedBps)
         val up = formatNotifSpeed(txSpeedBps)
-        val ping = if (livePingMs > 0) " • ${livePingMs}ms" else ""
-        return "↓ $down • ↑ $up$ping"
+        val tcpDelay = if (livePingMs > 0) " • TCP ${livePingMs}ms" else ""
+        return "↓ $down • ↑ $up$tcpDelay"
     }
 
     private fun formatNotifSpeed(bps: Long): String = when {
