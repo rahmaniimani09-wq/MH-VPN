@@ -64,86 +64,10 @@ object FreeOfficialCores {
         }
     }
 
-    /**
-     * یک کانفیگ شخصی را بالا می‌آورد و پورت SOCKS محلی را برمی‌گرداند؛ ۰ یا کمتر یعنی شکست.
-     *
-     * مستقل از موتورها: نه فید می‌خواند، نه سرور انتخاب می‌کند و نه کش موتورها را
-     * تغییر می‌دهد. sing-box برای پروتکل‌هایی که پشتیبانی می‌کند، وگرنه Xray.
-     */
-    fun startPersonalConfig(
-        context: Context,
-        vpnService: VpnService,
-        configUri: String,
-        onLog: (String) -> Unit
-    ): Int {
-        stopAll()
-
-        val uri = configUri.trim()
-        val adBlock = AdBlock.isEnabled(context)
-        if (SingBoxConfigBuilder.isSupportedUri(uri)) {
-            onLog("🎯 اجرای کانفیگ شخصی با هستهٔ sing-box...")
-            val socksPort = findFreeLocalPort()
-            val cfgJson = SingBoxConfigBuilder.buildConfig(uri, socksPort, adBlock)
-            if (cfgJson != null && SingBoxEngine.start(context, cfgJson, socksPort)) {
-                synchronized(coreLock) {
-                    activeSocksPort = socksPort
-                    activeHttpPort = -1
-                }
-                val probeMs = SingBoxEngine.tlsHandshakeThroughSocks(socksPort, "www.gstatic.com", 4000)
-                if (probeMs > 0) {
-                    synchronized(coreLock) {
-                        lastMeasuredPingMs = probeMs.coerceAtLeast(1L)
-                        activeServerCountry = "🎯 کانفیگ شخصی"
-                    }
-                    onLog("✓ کانفیگ شخصی وصل شد (${probeMs}ms)")
-                    return socksPort
-                }
-                onLog("⚠ کانفیگ شخصی با sing-box عبور دیتا نداشت؛ تلاش با Xray...")
-            }
-            stopAll()
-        }
-
-        val socksPort = findFreeLocalPort()
-        var httpPort = findFreeLocalPort()
-        if (httpPort == socksPort) httpPort = socksPort + 1
-
-        val candidate = AutoConfigHarvester.parseCandidateOnly(uri, 700) ?: run {
-            onLog("✕ این کانفیگ پشتیبانی نمی‌شود.")
-            return -1
-        }
-        val configJson = AutoConfigHarvester.buildXrayJson(
-            candidate = candidate,
-            socksPort = socksPort,
-            fragmentMode = 0,
-            httpPort = httpPort,
-            adBlock = adBlock
-        ) ?: run {
-            onLog("✕ این کانفیگ پشتیبانی نمی‌شود.")
-            return -1
-        }
-
-        ensureXrayEnv(context)
-        val controller = startXrayController(configJson, vpnService) ?: run {
-            onLog("✕ اجرای هستهٔ Xray برای کانفیگ شخصی ناموفق بود.")
-            return -1
-        }
-        synchronized(coreLock) {
-            activeController = controller
-            activeSocksPort = socksPort
-            activeHttpPort = httpPort
-        }
-
-        runCatching { Thread.sleep(200) }
-        if (isAborted) {
-            stopAll()
-            return -1
-        }
-        synchronized(coreLock) {
-            lastMeasuredPingMs = 60L
-            activeServerCountry = "🎯 کانفیگ شخصی"
-        }
-        onLog("✓ کانفیگ شخصی با Xray بالا آمد.")
-        return socksPort
+    private fun candidateLatency(candidate: AutoConfigHarvester.ServerCandidate): String = when {
+        candidate.pingMs > 0L -> "TCP ${candidate.pingMs}ms"
+        candidate.protocolType == "hysteria2" || candidate.protocolType == "tuic" -> "UDP • تأخیر نامشخص"
+        else -> "تأخیر اندازه‌گیری‌نشده"
     }
 
     fun startXraySmartAuto(
@@ -255,7 +179,7 @@ object FreeOfficialCores {
         }
         for ((idx, cand) in cachedAlive.take(2).withIndex()) {
             if (isAborted) return -1
-            onLog("⚡ تلاش سریع با سرور ذخیره‌شده #${idx + 1} (${cand.pingMs}ms)...")
+            onLog("⚡ تلاش سریع با سرور ذخیره‌شده #${idx + 1} (${candidateLatency(cand)})...")
             val port = trySingleSingBoxCandidate(context, cand, prefs, poolPrefKey, strictSpeed = false, onLog = onLog, adBlock = adBlock)
             if (port > 0) {
                 AutoConfigHarvester.markAlive(cand, context)
@@ -543,7 +467,6 @@ object FreeOfficialCores {
                         activeDnsttProcess = proc
                         activeSocksPort = socksPort
                         activeHttpPort = -1
-                        lastMeasuredPingMs = 180L
                         activeServerCountry = "📡 حالت اضطراری"
                     }
                     onLog("✓ حالت اضطراری برقرار شد (پورت محلی: $socksPort)")
@@ -611,7 +534,7 @@ object FreeOfficialCores {
         for ((idx, cand) in aliveCached(prefs, poolPrefKey).take(2).withIndex()) {
             if (isAborted) return -1
             if (!attempted.add("${cand.host}:${cand.port}") || AutoConfigHarvester.isDead(cand, context)) continue
-            onLog("⚡ تلاش سریع با سرور ذخیره‌شده #${idx + 1} (${cand.pingMs}ms)...")
+            onLog("⚡ تلاش سریع با سرور ذخیره‌شده #${idx + 1} (${candidateLatency(cand)})...")
             val port = trySingleCandidateStable(cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog, adBlock = adBlock)
             if (port > 0) {
                 AutoConfigHarvester.markAlive(cand, context)
@@ -633,7 +556,7 @@ object FreeOfficialCores {
         for ((idx, cand) in candidates.take(12).withIndex()) {
             if (isAborted) return -1
             if (!attempted.add("${cand.host}:${cand.port}") || AutoConfigHarvester.isDead(cand)) continue
-            onLog("تست سرور تازه #${idx + 1}: ${cand.country} (${cand.pingMs}ms)...")
+            onLog("تست سرور تازه #${idx + 1}: ${cand.country} • ${candidateLatency(cand)}...")
             val port = trySingleCandidateStable(cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = (idx < 4), onLog = onLog, adBlock = adBlock)
             if (port > 0) {
                 AutoConfigHarvester.markAlive(cand, context)

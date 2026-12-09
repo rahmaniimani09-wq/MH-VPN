@@ -16,11 +16,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import hev.htproxy.TProxyService
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
-import java.net.InetSocketAddress
-import java.net.Proxy
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
@@ -34,11 +30,6 @@ class MhVpnService : VpnService() {
         const val ACTION_DISCONNECT = "com.mhvpn.app.ACTION_DISCONNECT"
         const val ACTION_SWITCH_SERVER = "com.mhvpn.app.ACTION_SWITCH_SERVER"
 
-        /** اتصال با یک کانفیگ شخصی مشخص؛ هیچ موتور اصلی در این مسیر دخالت ندارد. */
-        const val ACTION_CONNECT_PERSONAL = "com.mhvpn.app.ACTION_CONNECT_PERSONAL"
-        const val EXTRA_PERSONAL_URI = "com.mhvpn.app.EXTRA_PERSONAL_URI"
-        const val EXTRA_PERSONAL_LABEL = "com.mhvpn.app.EXTRA_PERSONAL_LABEL"
-
         private const val CHANNEL_ID = "mh_vpn_channel"
         private const val NOTIF_ID = 2026
         private const val TUN_MTU = 1280
@@ -50,9 +41,6 @@ class MhVpnService : VpnService() {
         const val STATE_DISCONNECTED = 0
         const val STATE_CONNECTING = 1
         const val STATE_CONNECTED = 2
-
-        /** شناسهٔ وضعیتی برای حالت کانفیگ شخصی؛ از ۰..۶ موتورها جداست. */
-        const val PERSONAL_ENGINE_MODE = 100
 
         @Volatile var currentState: Int = STATE_DISCONNECTED
         @Volatile var connectedSinceMs: Long = 0L
@@ -70,7 +58,6 @@ class MhVpnService : VpnService() {
 
         fun engineShortName(mode: Int): String =
             if (mode == 6) "Aether (WARP)"
-            else if (mode == PERSONAL_ENGINE_MODE) "کانفیگ شخصی"
             else NetworkSmartAnalyzer.getEngineShortName(mode)
 
         fun appendLog(msg: String) {
@@ -101,9 +88,6 @@ class MhVpnService : VpnService() {
     @Volatile private var watchdogChecking = false
     @Volatile private var activeEngineMode = 0
     @Volatile private var currentSocksPort = -1
-    /** کانفیگ شخصی فعال؛ تازه‌سازی اتصال همین کانفیگ را دوباره بالا می‌آورد. */
-    @Volatile private var personalUri = ""
-    @Volatile private var personalLabel = ""
 
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var lastUnderlyingNetType: String? = null
@@ -122,15 +106,6 @@ class MhVpnService : VpnService() {
             return START_NOT_STICKY
         }
         when (intent?.action) {
-            ACTION_CONNECT_PERSONAL -> {
-                val uri = intent?.getStringExtra(EXTRA_PERSONAL_URI).orEmpty()
-                val label = intent?.getStringExtra(EXTRA_PERSONAL_LABEL).orEmpty()
-                FreeOfficialCores.isAborted = true
-                workerExecutor.execute {
-                    disconnectInternal(stopSelfAfter = false)
-                    connectPersonalInternal(uri, label)
-                }
-            }
             ACTION_DISCONNECT -> {
                 FreeOfficialCores.isAborted = true
                 workerExecutor.execute {
@@ -138,11 +113,6 @@ class MhVpnService : VpnService() {
                 }
             }
             ACTION_SWITCH_SERVER -> {
-                if (activeEngineMode == PERSONAL_ENGINE_MODE) {
-                    // کانفیگ شخصی سرور جایگزین ندارد؛ وصل شدن به موتور اصلی ممنوع است.
-                    appendLog("ℹ کانفیگ شخصی سرور جایگزین ندارد؛ همان کانفیگ فعال می‌ماند.")
-                    return START_STICKY
-                }
                 FreeOfficialCores.isAborted = true
                 workerExecutor.execute {
                     disconnectInternal(stopSelfAfter = false)
@@ -162,86 +132,6 @@ class MhVpnService : VpnService() {
         return START_STICKY
     }
 
-    /**
-     * اتصال با یک کانفیگ شخصی. این مسیر کاملاً جدا از موتورهای برنامه کار می‌کند:
-     * نه لیست سرورها خوانده می‌شود، نه انتخاب موتور، و نه کش موتورها تغییر می‌کند.
-     * فقط همان لینکِ انتخاب‌شده با sing-box یا Xray بالا می‌آید.
-     */
-    private fun connectPersonalInternal(uri: String, label: String) {
-        FreeOfficialCores.isAborted = false
-        currentState = STATE_CONNECTING
-        connectedSinceMs = 0L
-        rxSpeedBps = 0L
-        txSpeedBps = 0L
-        livePingMs = 0L
-        secondsSinceLastProbe = 0
-        consecutiveProbeFailures = 0
-        watchdogChecking = false
-        currentSocksPort = -1
-        activeSocksPort = -1
-        activeEngineMode = PERSONAL_ENGINE_MODE
-        activeEngineModePublic = PERSONAL_ENGINE_MODE
-        activeEngineLabel = "کانفیگ شخصی"
-        activeServerLabel = label.ifBlank { "کانفیگ شخصی" }
-        personalUri = uri
-        personalLabel = label
-
-        startForeground(NOTIF_ID, buildNotification("در حال اتصال (کانفیگ شخصی)..."))
-        notifyUi()
-        appendLog("▶ اتصال با کانفیگ شخصی: ${activeServerLabel}")
-
-        if (uri.isBlank()) {
-            appendLog("✕ کانفیگ شخصی خالی است.")
-            disconnectInternal(stopSelfAfter = true)
-            return
-        }
-
-        FreeOfficialCores.stopAll()
-        AetherEngine.stop()
-        FirefoxVpnEngine.stop()
-
-        val port = FreeOfficialCores.startPersonalConfig(
-            context = this,
-            vpnService = this,
-            configUri = uri,
-            onLog = ::appendLog
-        )
-
-        if (port <= 0 || FreeOfficialCores.isAborted) {
-            appendLog("✕ کانفیگ شخصی وصل نشد.")
-            disconnectInternal(stopSelfAfter = true)
-            return
-        }
-
-        currentSocksPort = port
-        activeSocksPort = port
-
-        val tunOk = startTun2Socks(port)
-        if (!tunOk || FreeOfficialCores.isAborted) {
-            appendLog("✕ خطا در راه‌اندازی تونل سیستم.")
-            disconnectInternal(stopSelfAfter = true)
-            return
-        }
-
-        currentState = STATE_CONNECTED
-        connectedSinceMs = System.currentTimeMillis()
-
-        // کانفیگ شخصی فقط وقتی «متصل» گزارش می‌شود که واقعاً از داخل تونل جواب بدهد.
-        val measured = activeHttpProbeThroughSocks(port, 6000)
-        if (measured <= 0) {
-            appendLog("✕ کانفیگ شخصی از داخل تونل جواب نداد؛ کانفیگ را بررسی کن.")
-            disconnectInternal(stopSelfAfter = true)
-            return
-        }
-        livePingMs = measured
-        FreeOfficialCores.lastMeasuredPingMs = livePingMs
-
-        startForeground(NOTIF_ID, buildNotification("متصل به $activeServerLabel"))
-        registerUnderlyingNetworkWatcher()
-        startStatsMonitor()
-        appendLog("🟢 تونل کانفیگ شخصی فعال شد (MTU $TUN_MTU • $activeServerLabel)")
-        notifyUi()
-    }
 
     private fun connectInternal(forceNextServer: Boolean) {
         FreeOfficialCores.isAborted = false
@@ -350,21 +240,23 @@ class MhVpnService : VpnService() {
             5 -> {
                 val email = FirefoxVpnEngine.getSavedEmail(this)
                 activeServerLabel = if (email.isNotBlank()) "🦊 Firefox ($email)" else "🦊 Firefox VPN"
-                val measured = activeHttpProbeThroughSocks(socksPort, 4000)
-                livePingMs = if (measured > 0) measured else 85L
+                val measured = TunnelProbe.measureRtt(socksPort, samples = 3, timeoutMs = 3000L)
+                livePingMs = if (measured > 0) measured else 0L
                 FreeOfficialCores.lastMeasuredPingMs = livePingMs
                 FreeOfficialCores.activeServerCountry = activeServerLabel
             }
             6 -> {
                 activeServerLabel = "⚡ Aether (Cloudflare WARP)"
-                val measured = activeHttpProbeThroughSocks(socksPort, 4000)
-                livePingMs = if (measured > 0) measured else 95L
+                val measured = TunnelProbe.measureRtt(socksPort, samples = 3, timeoutMs = 3000L)
+                livePingMs = if (measured > 0) measured else 0L
                 FreeOfficialCores.lastMeasuredPingMs = livePingMs
                 FreeOfficialCores.activeServerCountry = activeServerLabel
             }
             else -> {
                 activeServerLabel = FreeOfficialCores.activeServerCountry
-                livePingMs = FreeOfficialCores.lastMeasuredPingMs
+                val measured = TunnelProbe.measureRtt(socksPort, samples = 3, timeoutMs = 3000L)
+                livePingMs = if (measured > 0) measured else 0L
+                FreeOfficialCores.lastMeasuredPingMs = livePingMs
             }
         }
 
@@ -451,29 +343,6 @@ class MhVpnService : VpnService() {
         return rx to tx
     }
 
-    private fun activeHttpProbeThroughSocks(port: Int, timeoutMs: Int): Long {
-        return try {
-            val client = OkHttpClient.Builder()
-                .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port)))
-                .connectTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
-                .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
-                .writeTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
-                .retryOnConnectionFailure(false)
-                .build()
-            val req = Request.Builder()
-                .url("https://www.gstatic.com/generate_204")
-                .header("Connection", "close")
-                .build()
-            val start = System.currentTimeMillis()
-            client.newCall(req).execute().use { resp ->
-                if (resp.code in 200..399) {
-                    (System.currentTimeMillis() - start).coerceAtLeast(1L)
-                } else -1L
-            }
-        } catch (_: Throwable) {
-            -1L
-        }
-    }
 
     private fun disconnectInternal(stopSelfAfter: Boolean) {
         unregisterUnderlyingNetworkWatcher()
@@ -529,10 +398,9 @@ class MhVpnService : VpnService() {
                 txSpeedBps = (nowTx - lastTxBytes).coerceAtLeast(0L)
                 lastRxBytes = nowRx
                 lastTxBytes = nowTx
-                livePingMs = FreeOfficialCores.lastMeasuredPingMs
                 notifyUi()
 
-                // هر ۳ ثانیه سرعت و پینگ در نوتیفیکیشن تازه می‌شود.
+                // متن نوتیفیکیشن هر ۳ ثانیه تازه می‌شود؛ سنجش تونل دوره‌ای انجام می‌گیرد.
                 notifTick++
                 if (notifTick % 3 == 0) {
                     runCatching {
@@ -555,28 +423,27 @@ class MhVpnService : VpnService() {
                     return@scheduleAtFixedRate
                 }
 
-                if (activeEngineMode != 3 && activeEngineMode != 5 && activeEngineMode != 6 &&
-                    activeEngineMode != PERSONAL_ENGINE_MODE
+                val autoFailoverSupported = activeEngineMode != 3 && activeEngineMode != 5 && activeEngineMode != 6
+                secondsSinceLastProbe++
+                val probeInterval = if (autoFailoverSupported && consecutiveProbeFailures > 0) 10 else 25
+                if (secondsSinceLastProbe >= probeInterval && !watchdogChecking &&
+                    System.currentTimeMillis() - connectedSinceMs > 18_000L
                 ) {
-                    secondsSinceLastProbe++
-                    val probeInterval = if (consecutiveProbeFailures > 0) 10 else 25
-                    if (secondsSinceLastProbe >= probeInterval && !watchdogChecking &&
-                        System.currentTimeMillis() - connectedSinceMs > 18_000L
-                    ) {
-                        secondsSinceLastProbe = 0
-                        watchdogChecking = true
-                        val port = currentSocksPort
-                        Thread({
-                            try {
-                                if (currentState == STATE_CONNECTED && port > 0) {
-                                    val probeMs = activeHttpProbeThroughSocks(port, 4500).let {
-                                        if (it > 0) it else SingBoxEngine.tlsHandshakeThroughSocks(port, "www.youtube.com", 3500)
-                                    }
-                                    if (probeMs > 0) {
-                                        consecutiveProbeFailures = 0
-                                        FreeOfficialCores.lastMeasuredPingMs = probeMs
-                                        livePingMs = probeMs
-                                    } else {
+                    secondsSinceLastProbe = 0
+                    watchdogChecking = true
+                    val port = currentSocksPort
+                    Thread({
+                        try {
+                            if (currentState == STATE_CONNECTED && port > 0) {
+                                val probeMs = TunnelProbe.measureRtt(port, samples = 2, timeoutMs = 3000L)
+                                if (probeMs > 0) {
+                                    consecutiveProbeFailures = 0
+                                    FreeOfficialCores.lastMeasuredPingMs = probeMs
+                                    livePingMs = probeMs
+                                } else {
+                                    livePingMs = 0L
+                                    FreeOfficialCores.lastMeasuredPingMs = 0L
+                                    if (autoFailoverSupported) {
                                         consecutiveProbeFailures++
                                         if (consecutiveProbeFailures >= 3 && currentState == STATE_CONNECTED) {
                                             consecutiveProbeFailures = 0
@@ -590,11 +457,11 @@ class MhVpnService : VpnService() {
                                         }
                                     }
                                 }
-                            } finally {
-                                watchdogChecking = false
                             }
-                        }, "mh-active-liveness").apply { isDaemon = true }.start()
-                    }
+                        } finally {
+                            watchdogChecking = false
+                        }
+                    }, "mh-active-liveness").apply { isDaemon = true }.start()
                 }
             } catch (_: Throwable) { }
         }, 1, 1, TimeUnit.SECONDS)
@@ -644,13 +511,11 @@ class MhVpnService : VpnService() {
         }
     }
 
-    /** تازه‌سازی اتصال فعلی روی همان حالت: کانفیگ شخصی همان کانفیگ می‌ماند و به موتورهای اصلی نمی‌رود. */
+    /** تازه‌سازی اتصال فعلی روی همان موتور. */
     private fun reconnectCurrent() {
         if (currentState != STATE_CONNECTED) return
-        val personal = activeEngineMode == PERSONAL_ENGINE_MODE
         disconnectInternal(stopSelfAfter = false)
-        if (personal) connectPersonalInternal(personalUri, personalLabel)
-        else connectInternal(forceNextServer = false)
+        connectInternal(forceNextServer = false)
     }
 
     private fun computeUnderlyingNetworkType(cm: ConnectivityManager): String? {

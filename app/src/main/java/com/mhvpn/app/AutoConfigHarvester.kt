@@ -167,20 +167,21 @@ object AutoConfigHarvester {
         return true
     }
 
+    /** زمان برقراری TCP را می‌سنجد؛ برای پروتکل‌های UDP زمان ساختگی جایگزین نمی‌شود. */
     fun pingCandidate(
         candidate: ServerCandidate,
         context: Context? = null,
         timeoutMs: Int = 1000
     ): ServerCandidate? {
         if (candidate.protocolType == "hysteria2" || candidate.protocolType == "tuic") {
-            return candidate.copy(pingMs = 110L)
+            return candidate.copy(pingMs = -1L)
         }
         return try {
-            val start = System.currentTimeMillis()
+            val start = System.nanoTime()
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(candidate.host, candidate.port), timeoutMs)
             }
-            candidate.copy(pingMs = (System.currentTimeMillis() - start).coerceAtLeast(1L))
+            candidate.copy(pingMs = ((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L))
         } catch (_: Throwable) {
             markDead(candidate, context)
             null
@@ -273,7 +274,7 @@ object AutoConfigHarvester {
             if (forceRefresh && !FreeOfficialCores.isAborted) lastHarvestedList = emptyList()
             return emptyList()
         }
-        onProgress("پینگ موازی ${rawLinks.size} سرور کشف‌شده...")
+        onProgress("سنجش هم‌زمان اتصال ${rawLinks.size} سرور کشف‌شده...")
 
         val pool = Executors.newFixedThreadPool(28)
         val futures = rawLinks.mapIndexed { idx, link ->
@@ -435,13 +436,13 @@ object AutoConfigHarvester {
         val futures = servers.map { srv ->
             pool.submit<ServerCandidate?> {
                 if (srv.protocolType == "hysteria2" || srv.protocolType == "tuic") {
-                    return@submit srv
+                    return@submit srv.copy(pingMs = -1L)
                 }
-                val start = System.currentTimeMillis()
+                val start = System.nanoTime()
                 val ok = try {
                     Socket().use { it.connect(InetSocketAddress(srv.host, srv.port), 1200); true }
                 } catch (_: Exception) { false }
-                if (ok) srv.copy(pingMs = System.currentTimeMillis() - start) else null
+                if (ok) srv.copy(pingMs = ((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L)) else null
             }
         }
         pool.shutdown()
@@ -450,7 +451,7 @@ object AutoConfigHarvester {
             try { f.get(2000, TimeUnit.MILLISECONDS)?.let { updated.add(it) } } catch (_: Throwable) { }
         }
         try { pool.shutdownNow() } catch (_: Throwable) { }
-        val sorted = updated.sortedBy { it.pingMs }
+        val sorted = updated.sortedWith(compareBy<ServerCandidate> { it.pingMs <= 0L }.thenBy { it.pingMs })
         if (sorted.isNotEmpty()) lastHarvestedList = sorted
         return sorted
     }
@@ -521,7 +522,7 @@ object AutoConfigHarvester {
 
             if (host.isNullOrBlank() || port !in 1..65535) return null
             if (isLoopbackHost(host) || isFakeInfoRemark(tag)) return null
-            ServerCandidate("srv_$index", uriStr, tag, detectCountryFromTag(tag), host, port, pType, 100L)
+            ServerCandidate("srv_$index", uriStr, tag, detectCountryFromTag(tag), host, port, pType, -1L)
         } catch (_: Throwable) {
             null
         }

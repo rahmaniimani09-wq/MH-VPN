@@ -113,32 +113,21 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            val pending = pendingPersonal
-            pendingPersonal = null
-            if (pending != null) {
-                connectPersonal(pending)
-            } else {
-                sendServiceAction(MhVpnService.ACTION_CONNECT)
-            }
+            sendServiceAction(MhVpnService.ACTION_CONNECT)
         } else {
-            pendingPersonal = null
             Toast.makeText(this, "اجازه ایجاد اتصال VPN داده نشد.", Toast.LENGTH_SHORT).show()
         }
     }
 
-    /** کانفیگ شخصی‌ای که منتظر اجازهٔ VPN است. */
-    private var pendingPersonal: PersonalConfigs.Item? = null
-    private val personalPingStates = HashMap<String, Long>()
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        clearLegacyPersonalData()
         supportActionBar?.hide()
         window.statusBarColor = Color.parseColor("#0B0F1A")
         window.navigationBarColor = Color.parseColor("#0B0F1A")
 
         requestNotificationPermissionIfNeeded()
         setContentView(buildRootLayout())
-        SubscriptionFeed.init(this)
 
         MhVpnService.stateListener = { mainHandler.post { refreshUiState() } }
         MhVpnService.logListener = { mainHandler.post { refreshLogBox() } }
@@ -146,6 +135,14 @@ class MainActivity : AppCompatActivity() {
         refreshUiState()
         refreshLogBox()
         runSplashPreload()
+    }
+
+    private fun clearLegacyPersonalData() {
+        val prefs = getSharedPreferences("mh_vpn_prefs", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("legacy_personal_data_removed_v1", false)) return
+        getSharedPreferences("mh_vpn_personal_configs_v1", Context.MODE_PRIVATE).edit().clear().apply()
+        getSharedPreferences("mh_vpn_subscription_v1", Context.MODE_PRIVATE).edit().clear().apply()
+        prefs.edit().putBoolean("legacy_personal_data_removed_v1", true).apply()
     }
 
     override fun onResume() {
@@ -517,37 +514,42 @@ class MainActivity : AppCompatActivity() {
         container.addView(engineCard)
 
         val centerBox = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(250), dp(192)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(250), dp(220)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(10)
+                bottomMargin = dp(8)
             }
         }
 
         pulseRingView = View(this).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(234), dp(172), Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(dp(210), dp(210), Gravity.CENTER)
             background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(86).toFloat()
+                shape = GradientDrawable.OVAL
                 setColor(Color.TRANSPARENT)
-                setStroke(dp(3), Color.parseColor("#475569"))
+                setStroke(dp(2), Color.parseColor("#475569"))
             }
             alpha = 0.4f
         }
         centerBox.addView(pulseRingView)
 
         btnConnectOuter = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(208), dp(148), Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(dp(176), dp(176), Gravity.CENTER)
             background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(74).toFloat()
+                shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#1E293B"))
                 setStroke(dp(4), Color.parseColor("#64748B"))
             }
             elevation = dp(10).toFloat()
-            setOnClickListener { handleConnectToggle() }
+            setOnClickListener {
+                animate().cancel()
+                animate().scaleX(0.96f).scaleY(0.96f).setDuration(85).withEndAction {
+                    animate().scaleX(1f).scaleY(1f).setDuration(190)
+                        .setInterpolator(OvershootInterpolator(1.1f)).start()
+                }.start()
+                handleConnectToggle()
+            }
         }
         flagView = FlagLionSunView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(192), dp(132), Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(dp(148), dp(148), Gravity.CENTER)
         }
         btnConnectOuter.addView(flagView)
         centerBox.addView(btnConnectOuter)
@@ -575,16 +577,28 @@ class MainActivity : AppCompatActivity() {
 
         val (downBox, downTv) = createStatCell("↓ دانلود", "0 B/s", "#34D399")
         val (upBox, upTv) = createStatCell("↑ آپلود", "0 B/s", "#60A5FA")
-        val (pingBox, pingTv) = createStatCell("پینگ", "—", "#FBBF24")
+        val (pingBox, pingTv) = createStatCell("تأخیر تونل", "—", "#FBBF24")
         val (timeBox, timeTv) = createStatCell("زمان", "00:00", "#C084FC")
         tvDownSpeed = downTv
         tvUpSpeed = upTv
         tvPingValue = pingTv
         tvTimerValue = timeTv
 
+        fun addStatDivider() {
+            statsCard.addView(View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(1), dp(34)).apply {
+                    topMargin = dp(2)
+                    bottomMargin = dp(2)
+                }
+                setBackgroundColor(Color.parseColor("#2E3B55"))
+            })
+        }
         statsCard.addView(downBox)
+        addStatDivider()
         statsCard.addView(upBox)
+        addStatDivider()
         statsCard.addView(pingBox)
+        addStatDivider()
         statsCard.addView(timeBox)
         container.addView(statsCard)
 
@@ -704,15 +718,8 @@ class MainActivity : AppCompatActivity() {
 
         addDrawerItem("🚀 انتخاب موتور اتصال") { showAnimatedEngineSelectorDialog() }
         addDrawerItem("🌍 انتخاب کشور و سرورها") { showCountryAndServerDialog() }
-        addDrawerItem("🎯 سابسکریپشن شخصی") { showPersonalSubscriptionDialog() }
-        addDrawerItem("🧩 تقسیم تونل (انتخاب برنامه‌ها)") { showSplitTunnelDialog() }
-        addDrawerItem("📡 اشتراک با کامپیوتر (هات‌اسپات)") { showLanShareDialog() }
-        addDrawerItem("⚖ بالانسر چندسروره") { showBalancerDialog() }
-        addDrawerItem("🛡 مسدودسازی تبلیغات") { showAdBlockDialog() }
-        addDrawerItem("🎚 لرزش و صدای اتصال") { showFeedbackSettingsDialog() }
-        addDrawerItem("🔄 تازه‌سازی خودکار سرورها") { showAutoRefreshDialog() }
         addDrawerItem("🔬 تست اینترنت و پیشنهاد هوشمند") { showSmartDiagnosticsDialog() }
-        addDrawerItem("⚙️ تنظیمات (Firefox • DNSTT • DNS)") { showModernSettingsDialog() }
+        addDrawerItem("⚙️ تنظیمات") { showSettingsHubDialog() }
         addDrawerItem("🔄 بررسی آپدیت و درباره برنامه") { showAboutAndUpdateDialog() }
         addDrawerItem("✈️ کانال تلگرام MH VPN") { openUrl(TELEGRAM_URL) }
 
@@ -782,7 +789,10 @@ class MainActivity : AppCompatActivity() {
                 if (email.isNotBlank()) "اکانت موزیلا: $email" else "اکانت موزیلا: وارد نشده (لمس کنید)"
             }
             mode == 6 -> "هسته مستقل Cloudflare WARP / MASQUE"
-            pinned != null -> "سرور انتخابی: ${pinned.country} (${pinned.pingMs}ms)"
+            pinned != null -> {
+                val latency = if (pinned.pingMs > 0) "TCP ${pinned.pingMs}ms" else "UDP • زمان نامشخص"
+                "سرور انتخابی: ${pinned.country} • $latency"
+            }
             savedCountry != "ALL" -> "کشور انتخابی: $savedCountry"
             else -> "کشور: خودکار (بهترین سرور)"
         }
@@ -2014,7 +2024,7 @@ class MainActivity : AppCompatActivity() {
 
             if (servers.isEmpty()) {
                 listCol.addView(TextView(this).apply {
-                    text = "هنوز لیستی دریافت نشده؛ دکمه «به‌روزرسانی و پینگ زنده» را بزنید."
+                    text = "هنوز فهرستی دریافت نشده؛ دکمهٔ به‌روزرسانی را بزنید."
                     textSize = 12f
                     setTextColor(Color.parseColor("#94A3B8"))
                     setPadding(dp(6), dp(4), dp(6), dp(10))
@@ -2022,8 +2032,9 @@ class MainActivity : AppCompatActivity() {
             } else {
                 for (srv in servers.take(25)) {
                     val isPinned = AutoConfigHarvester.pinnedServer?.id == srv.id
+                    val latency = if (srv.pingMs > 0) "TCP ${srv.pingMs}ms" else "UDP • زمان نامشخص"
                     listCol.addView(TextView(this).apply {
-                        text = "${srv.country}  •  ${srv.pingMs}ms" +
+                        text = "${srv.country}  •  $latency" +
                                 if (isPinned) "  ✓" else ""
                         textSize = 12.5f
                         setTextColor(if (isPinned) Color.parseColor("#FBBF24") else Color.parseColor("#E2E8F0"))
@@ -2055,7 +2066,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val btnRefresh = TextView(this).apply {
-            text = "🔄 به‌روزرسانی و پینگ زنده"
+            text = "🔄 به‌روزرسانی و سنجش اتصال"
             textSize = 13f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
@@ -2066,7 +2077,7 @@ class MainActivity : AppCompatActivity() {
                 marginEnd = dp(8)
             }
             setOnClickListener {
-                text = "⏳ در حال دریافت و پینگ..."
+                text = "⏳ در حال دریافت و سنجش..."
                 isEnabled = false
                 val modeFilter = currentEngineFilterMode()
                 bgExecutor.execute {
@@ -2083,7 +2094,7 @@ class MainActivity : AppCompatActivity() {
                         count = fresh.size
                     } catch (_: Throwable) { }
                     mainHandler.post {
-                        text = "🔄 به‌روزرسانی و پینگ زنده"
+                        text = "🔄 به‌روزرسانی و سنجش اتصال"
                         isEnabled = true
                         populateList()
                         if (count > 0) {
@@ -2113,33 +2124,166 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
+    private fun showSettingsHubDialog() {
+        val items = arrayOf(
+            "🧩 تقسیم تونل (انتخاب برنامه‌ها)",
+            "📡 اشتراک با کامپیوتر (هات‌اسپات)",
+            "⚖ بالانسر چندسروره",
+            "🛡 مسدودسازی تبلیغات",
+            "🔄 تازه‌سازی خودکار سرورها",
+            "🎚 لرزش و صدای اتصال",
+            "🦊 موتورها، Firefox، DNSTT و DNS"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("⚙️ تنظیمات")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> showSplitTunnelDialog()
+                    1 -> showLanShareDialog()
+                    2 -> showBalancerDialog()
+                    3 -> showAdBlockDialog()
+                    4 -> showAutoRefreshDialog()
+                    5 -> showFeedbackSettingsDialog()
+                    else -> showModernSettingsDialog()
+                }
+            }
+            .setNegativeButton("بستن", null)
+            .show()
+    }
+
     private fun showSmartDiagnosticsDialog() {
+        val status = TextView(this).apply {
+            text = "در حال آغاز..."
+            textSize = 13f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(12), dp(8), dp(8))
+        }
+        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = false
+            max = 100
+            progress = 0
+            progressDrawable?.setTint(Color.parseColor("#8B5CF6"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(6)
+            ).apply { topMargin = dp(4); bottomMargin = dp(12) }
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(4), dp(22), dp(4))
+            addView(status)
+            addView(progress)
+        }
         val progressDialog = AlertDialog.Builder(this)
-            .setTitle("🔬 آنالیز دقیق اینترنت")
-            .setMessage("در حال بررسی شبکه داخلی، اینترنت بین‌الملل، نوسان خط (Jitter)، تست اختلال و مقایسه DNSها...\n\nلطفاً ۳ تا ۵ ثانیه صبر کنید.")
+            .setTitle("🔬 تست دقیق اینترنت")
+            .setView(content)
             .setCancelable(false)
             .create()
         progressDialog.show()
 
         bgExecutor.execute {
-            val report = NetworkSmartAnalyzer.runFullDiagnostics(this)
+            val report = NetworkSmartAnalyzer.runFullDiagnostics(this) { step, percent ->
+                mainHandler.post {
+                    status.text = "$step ($percent%)"
+                    progress.progress = percent
+                }
+            }
             mainHandler.post {
                 progressDialog.dismiss()
-                AlertDialog.Builder(this)
-                    .setTitle("گزارش کامل آنالیز اینترنت")
-                    .setMessage(report.summaryText)
-                    .setPositiveButton("اعمال تنظیمات پیشنهادی") { _, _ ->
-                        NetworkSmartAnalyzer.setSavedEngineMode(this, report.recommendedEngine)
-                        NetworkSmartAnalyzer.setXrayFragmentMode(this, report.recommendedFragment)
-                        NetworkSmartAnalyzer.setLanternFragmentMode(this, report.recommendedFragment)
-                        NetworkSmartAnalyzer.setCustomDns(this, report.recommendedDns)
-                        refreshUiState()
-                        Toast.makeText(this, "تنظیمات پیشنهادی با موفقیت اعمال شد ✓", Toast.LENGTH_SHORT).show()
-                    }
-                    .setNegativeButton("بستن", null)
-                    .show()
+                showDiagnosticsReportDialog(report)
             }
         }
+    }
+
+    private fun showDiagnosticsReportDialog(report: NetworkSmartAnalyzer.DiagnosticsReport) {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        root.addView(TextView(this).apply {
+            text = report.verdictTitle
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(levelColor(report.verdictLevel))
+            setPadding(0, 0, 0, dp(4))
+        })
+        root.addView(TextView(this).apply {
+            text = report.reason
+            textSize = 12f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, 0, 0, dp(10))
+        })
+
+        var lastGroup = ""
+        for (m in report.metrics) {
+            if (m.group != lastGroup) {
+                lastGroup = m.group
+                root.addView(TextView(this).apply {
+                    text = m.group
+                    textSize = 12f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.parseColor("#7DD3FC"))
+                    setPadding(0, dp(10), 0, dp(4))
+                })
+            }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                background = roundedBg(Color.parseColor("#1B253B"), 12)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(6) }
+            }
+            val labels = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            labels.addView(TextView(this).apply {
+                text = m.title
+                textSize = 13f
+                setTextColor(Color.WHITE)
+            })
+            if (m.hint.isNotBlank()) {
+                labels.addView(TextView(this).apply {
+                    text = m.hint
+                    textSize = 10.5f
+                    setTextColor(Color.parseColor("#64748B"))
+                })
+            }
+            row.addView(labels)
+            row.addView(TextView(this).apply {
+                text = m.value
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(levelColor(m.level))
+            })
+            root.addView(row)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("نتیجهٔ تست اینترنت")
+            .setView(ScrollView(this).apply { addView(root) })
+            .setPositiveButton("اعمال تنظیمات پیشنهادی") { _, _ ->
+                NetworkSmartAnalyzer.setSavedEngineMode(this, report.recommendedEngine)
+                NetworkSmartAnalyzer.setXrayFragmentMode(this, report.recommendedFragment)
+                NetworkSmartAnalyzer.setLanternFragmentMode(this, report.recommendedFragment)
+                NetworkSmartAnalyzer.setCustomDns(this, report.recommendedDns)
+                refreshUiState()
+                Toast.makeText(this, "تنظیمات پیشنهادی اعمال شد ✓", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("بستن", null)
+            .show()
+    }
+
+    private fun levelColor(level: NetworkSmartAnalyzer.Level): Int = when (level) {
+        NetworkSmartAnalyzer.Level.GOOD -> Color.parseColor("#34D399")
+        NetworkSmartAnalyzer.Level.WARN -> Color.parseColor("#FBBF24")
+        NetworkSmartAnalyzer.Level.BAD -> Color.parseColor("#F87171")
+        NetworkSmartAnalyzer.Level.INFO -> Color.parseColor("#CBD5E1")
     }
 
     private fun showDnsttSettingsDialog() {
@@ -2192,378 +2336,6 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("انصراف", null)
             .show()
-    }
-
-    private fun showSubscriptionDialog() {
-        val current = SubscriptionFeed.getUrl(this)
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(16), dp(20), dp(8))
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-        }
-
-        layout.addView(TextView(this).apply {
-            text = "لینک سابسکریپشن خودت را وارد کن (vless / vmess / trojan / ss). سرورهای این لینک اول از همه برای اتصال امتحان می‌شوند."
-            textSize = 12.5f
-            setPadding(0, 0, 0, dp(12))
-        })
-
-        val etUrl = EditText(this).apply {
-            hint = "https://example.com/sub"
-            setText(current)
-            inputType = InputType.TYPE_TEXT_VARIATION_URI
-        }
-        layout.addView(etUrl)
-
-        AlertDialog.Builder(this)
-            .setTitle("🎯 لینک سابسکریپشن")
-            .setView(layout)
-            .setPositiveButton("ذخیره و دریافت") { _, _ ->
-                SubscriptionFeed.setUrl(this, etUrl.text.toString())
-                Toast.makeText(this, "در حال دریافت سرورها...", Toast.LENGTH_SHORT).show()
-                bgExecutor.execute {
-                    val count = SubscriptionFeed.refresh(this)
-                    mainHandler.post {
-                        val msg = if (count > 0) "$count سرور از سابسکریپشن ذخیره شد ✓"
-                        else "دریافت سابسکریپشن ناموفق بود؛ لینک را بررسی کن"
-                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                    }
-                }
-            }
-            .setNeutralButton("حذف") { _, _ ->
-                SubscriptionFeed.clear(this)
-                Toast.makeText(this, "سابسکریپشن حذف شد", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("انصراف", null)
-            .show()
-    }
-
-    /**
-     * بخش کانفیگ‌های شخصی — کاملاً جدا از موتورهای برنامه.
-     *
-     * کاربر کانفیگ خودش را وارد یا ایمپورت می‌کند و فقط با همان وصل می‌شود؛ هیچ‌کدام از
-     * این کانفیگ‌ها به لیست سرورهای موتورهای اصلی اضافه نمی‌شود.
-     */
-    private fun showPersonalSubscriptionDialog() {
-        val items = PersonalConfigs.items(this)
-        val shareUrl = PersonalConfigs.getShareUrl(this)
-        val updatedAt = PersonalConfigs.lastUpdatedAt(this)
-        val dialog = Dialog(this)
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-
-        val scroll = ScrollView(this)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(18), dp(20), dp(18), dp(16))
-            background = roundedBg(Color.parseColor("#131B2E"), 24, Color.parseColor("#334155"))
-        }
-
-        root.addView(TextView(this).apply {
-            text = "🎯 مدیریت کانفیگ‌های شخصی"
-            textSize = 18f
-            setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(6))
-        })
-        root.addView(TextView(this).apply {
-            text = "کانفیگ‌های این بخش مستقل‌اند و فقط با همان کانفیگ انتخابی وصل می‌شوی؛ به موتورهای اصلی اضافه نمی‌شوند."
-            textSize = 11.8f
-            setTextColor(Color.parseColor("#94A3B8"))
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(10))
-        })
-        val sourceHost = runCatching { Uri.parse(shareUrl).host }.getOrNull().orEmpty()
-        root.addView(TextView(this).apply {
-            val sourceText = if (shareUrl.isBlank()) "اشتراک خودکار: تنظیم نشده"
-                else "اشتراک: ${sourceHost.ifBlank { "لینک ذخیره‌شده" }}"
-            val updatedText = if (updatedAt > 0L) {
-                " • آخرین به‌روزرسانی: ${android.text.format.DateFormat.format("yyyy/MM/dd HH:mm", updatedAt)}"
-            } else ""
-            text = sourceText + updatedText
-            textSize = 10.8f
-            setTextColor(Color.parseColor("#7DD3FC"))
-            gravity = Gravity.CENTER
-            setPadding(dp(4), dp(4), dp(4), dp(12))
-        })
-
-        fun actionButton(label: String, bg: Int, onClick: () -> Unit) = TextView(this).apply {
-            text = label
-            textSize = 12.2f
-            setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setPadding(dp(7), dp(10), dp(7), dp(10))
-            background = roundedBg(bg, 12)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(7) }
-            setOnClickListener {
-                dialog.dismiss()
-                onClick()
-            }
-        }
-        fun confirmRemove(item: PersonalConfigs.Item) {
-            AlertDialog.Builder(this@MainActivity)
-                .setTitle("حذف کانفیگ")
-                .setMessage("«${item.label}» حذف شود؟")
-                .setPositiveButton("حذف") { _, _ ->
-                    PersonalConfigs.removeAt(this@MainActivity, item.uri)
-                    personalPingStates.remove(item.uri)
-                    Toast.makeText(this@MainActivity, "کانفیگ حذف شد", Toast.LENGTH_SHORT).show()
-                    dialog.dismiss()
-                    showPersonalSubscriptionDialog()
-                }
-                .setNegativeButton("انصراف", null)
-                .show()
-        }
-
-        val importRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        importRow.addView(actionButton("افزودن دستی", Color.parseColor("#10B981")) { showAddPersonalConfigDialog() })
-        importRow.addView(actionButton("ایمپورت از لینک", Color.parseColor("#0284C7")) { showImportPersonalLinkDialog() })
-        importRow.addView(actionButton("از کلیپ‌بورد", Color.parseColor("#C026D3")) { importPersonalFromClipboard() })
-        root.addView(importRow)
-
-        val manageRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(8), 0, 0)
-        }
-        manageRow.addView(actionButton(
-            if (shareUrl.isBlank()) "تنظیم اشتراک" else "به‌روزرسانی اشتراک",
-            Color.parseColor("#7C3AED")
-        ) {
-            if (shareUrl.isBlank()) showImportPersonalLinkDialog() else downloadPersonalSubscription(shareUrl)
-        })
-        manageRow.addView(actionButton("پینگ همه", Color.parseColor("#0369A1")) { pingAllPersonalConfigs(items) })
-        root.addView(manageRow)
-
-        root.addView(TextView(this).apply {
-            text = if (items.isEmpty()) "هنوز کانفیگی اضافه نکرده‌ای." else "کانفیگ‌ها (${items.size}) — اتصال، پینگ و حذف با مدیریت جداگانه"
-            textSize = 12.2f
-            setTextColor(Color.parseColor("#CBD5E1"))
-            setPadding(dp(2), dp(16), dp(2), dp(8))
-        })
-
-        for (item in items) {
-            val status = personalPingStates[item.uri]
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(12), dp(11), dp(12), dp(10))
-                background = roundedBg(Color.parseColor("#1B253B"), 14, Color.parseColor("#2E3B55"))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(8) }
-            }
-            card.addView(TextView(this).apply {
-                text = item.label
-                textSize = 13.5f
-                setTextColor(Color.WHITE)
-                typeface = Typeface.DEFAULT_BOLD
-                maxLines = 1
-            })
-            card.addView(TextView(this).apply {
-                val where = if (item.host.isBlank()) "کانفیگ شخصی" else item.host + ":" + item.port
-                text = item.scheme.uppercase() + " • " + where
-                textSize = 11f
-                setTextColor(Color.parseColor("#94A3B8"))
-                setPadding(0, dp(3), 0, dp(5))
-            })
-            card.addView(TextView(this).apply {
-                text = when {
-                    status == null -> "Ping TCP: بررسی نشده"
-                    status == -1L -> "Ping TCP در دسترس نیست • پروتکل UDP"
-                    status == 0L -> "Ping TCP: بدون پاسخ"
-                    else -> "Ping TCP: ${status}ms"
-                }
-                textSize = 11.2f
-                setTextColor(when {
-                    status == null -> Color.parseColor("#94A3B8")
-                    status == -1L -> Color.parseColor("#FBBF24")
-                    status == 0L -> Color.parseColor("#F87171")
-                    else -> Color.parseColor("#34D399")
-                })
-                setPadding(0, 0, 0, dp(8))
-            })
-            val itemActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            itemActions.addView(actionButton("اتصال", Color.parseColor("#059669")) {
-                connectPersonal(item)
-            })
-            itemActions.addView(actionButton("اندازه‌گیری Ping", Color.parseColor("#0369A1")) {
-                pingPersonalConfig(item)
-            })
-            itemActions.addView(TextView(this).apply {
-                text = "حذف"
-                textSize = 12.2f
-                setTextColor(Color.WHITE)
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                setPadding(dp(7), dp(10), dp(7), dp(10))
-                background = roundedBg(Color.parseColor("#B91C1C"), 12)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                setOnClickListener { confirmRemove(item) }
-            })
-            card.addView(itemActions)
-            card.setOnClickListener {
-                dialog.dismiss()
-                connectPersonal(item)
-            }
-            card.setOnLongClickListener {
-                confirmRemove(item)
-                true
-            }
-            root.addView(card)
-        }
-
-        root.addView(TextView(this).apply {
-            text = "بستن"
-            textSize = 13.5f
-            setTextColor(Color.parseColor("#94A3B8"))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(10), 0, dp(2))
-            setOnClickListener { dialog.dismiss() }
-        })
-
-        scroll.addView(root)
-        dialog.setContentView(scroll)
-        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.92).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
-        dialog.show()
-    }
-
-    private fun pingPersonalConfig(item: PersonalConfigs.Item) {
-        Toast.makeText(this, "در حال اندازه‌گیری Ping...", Toast.LENGTH_SHORT).show()
-        bgExecutor.execute {
-            val ping = PersonalConfigs.ping(item)
-            mainHandler.post {
-                personalPingStates[item.uri] = ping
-                showPersonalSubscriptionDialog()
-            }
-        }
-    }
-
-    private fun pingAllPersonalConfigs(items: List<PersonalConfigs.Item>) {
-        if (items.isEmpty()) {
-            Toast.makeText(this, "ابتدا کانفیگ وارد کن", Toast.LENGTH_SHORT).show()
-            return
-        }
-        Toast.makeText(this, "در حال بررسی Ping کانفیگ‌ها...", Toast.LENGTH_SHORT).show()
-        bgExecutor.execute {
-            val results = PersonalConfigs.pingAll(items)
-            mainHandler.post {
-                personalPingStates.putAll(results)
-                val reachable = results.values.count { it > 0L }
-                Toast.makeText(this, "پاسخ TCP از $reachable کانفیگ دریافت شد", Toast.LENGTH_LONG).show()
-                showPersonalSubscriptionDialog()
-            }
-        }
-    }
-
-    private fun downloadPersonalSubscription(url: String) {
-        val cleanUrl = url.trim()
-        if (cleanUrl.isBlank()) {
-            Toast.makeText(this, "لینک اشتراک خالی است", Toast.LENGTH_SHORT).show()
-            return
-        }
-        PersonalConfigs.setShareUrl(this, cleanUrl)
-        Toast.makeText(this, "در حال دریافت و همگام‌سازی اشتراک...", Toast.LENGTH_SHORT).show()
-        bgExecutor.execute {
-            val count = try {
-                val client = okhttp3.OkHttpClient.Builder()
-                    .connectTimeout(8, TimeUnit.SECONDS)
-                    .readTimeout(10, TimeUnit.SECONDS)
-                    .callTimeout(15, TimeUnit.SECONDS)
-                    .followRedirects(true)
-                    .build()
-                val req = okhttp3.Request.Builder()
-                    .url(cleanUrl)
-                    .header("User-Agent", "MH-VPN/2.1.0")
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) -1
-                    else PersonalConfigs.addFromBody(this, resp.body?.string().orEmpty(), cleanUrl)
-                }
-            } catch (_: Throwable) {
-                -1
-            }
-            mainHandler.post {
-                val message = when {
-                    count > 0 -> "اشتراک به‌روز شد؛ $count کانفیگ دریافت شد ✓"
-                    count == 0 -> "اشتراک دریافت شد اما کانفیگ معتبری نداشت"
-                    else -> "به‌روزرسانی ناموفق بود؛ لینک یا اتصال اینترنت را بررسی کن"
-                }
-                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-                showPersonalSubscriptionDialog()
-            }
-        }
-    }
-
-    /** افزودن دستی کانفیگ: چند لینک یا کل فایل کانفیگ. */
-    private fun showAddPersonalConfigDialog() {
-        val input = EditText(this).apply {
-            hint = "vless://...\nvmess://...\nss://..."
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            minLines = 5
-            gravity = Gravity.TOP or Gravity.START
-            textDirection = View.TEXT_DIRECTION_LTR
-        }
-        AlertDialog.Builder(this)
-            .setTitle("افزودن کانفیگ شخصی")
-            .setMessage("یک یا چند لینک کانفیگ را بچسبان (vless / vmess / trojan / ss / hysteria2 / tuic).")
-            .setView(input)
-            .setPositiveButton("افزودن") { _, _ ->
-                val added = PersonalConfigs.addFromText(this, input.text.toString())
-                val msg = if (added > 0) "$added کانفیگ اضافه شد ✓" else "کانفیگ معتبری پیدا نشد"
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                showPersonalSubscriptionDialog()
-            }
-            .setNegativeButton("انصراف", null)
-            .show()
-    }
-
-    /** ایمپورت گروهی از یک لینک (سابسکریپشن شخصی یا کانفیگ‌های عمومی). */
-    private fun showImportPersonalLinkDialog() {
-        val current = PersonalConfigs.getShareUrl(this)
-        val input = EditText(this).apply {
-            hint = "https://example.com/sub"
-            setText(current)
-            inputType = InputType.TYPE_TEXT_VARIATION_URI
-        }
-        AlertDialog.Builder(this)
-            .setTitle("ایمپورت یا تنظیم اشتراک")
-            .setMessage("لینک سابسکریپشن را وارد کن؛ کانفیگ‌ها در همین بخش شخصی می‌مانند و بعداً با «به‌روزرسانی اشتراک» همگام می‌شوند.")
-            .setView(input)
-            .setPositiveButton("دریافت و ذخیره لینک") { _, _ ->
-                val url = input.text.toString().trim()
-                if (url.isBlank()) {
-                    Toast.makeText(this, "لینک خالی است", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                downloadPersonalSubscription(url)
-            }
-            .setNeutralButton("حذف همه") { _, _ ->
-                PersonalConfigs.clear(this)
-                personalPingStates.clear()
-                Toast.makeText(this, "همهٔ کانفیگ‌های شخصی حذف شد", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("انصراف", null)
-            .show()
-    }
-
-    /** اتصال با یک کانفیگ شخصی انتخاب‌شده؛ مسیر جدا از موتورها. */
-    private fun connectPersonal(item: PersonalConfigs.Item) {
-        val prep = VpnService.prepare(this)
-        if (prep != null) {
-            pendingPersonal = item
-            vpnPermissionLauncher.launch(prep)
-            return
-        }
-        val intent = Intent(this, MhVpnService::class.java).apply {
-            action = MhVpnService.ACTION_CONNECT_PERSONAL
-            putExtra(MhVpnService.EXTRA_PERSONAL_URI, item.uri)
-            putExtra(MhVpnService.EXTRA_PERSONAL_LABEL, item.label)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
-        Toast.makeText(this, "اتصال با: ${item.label}", Toast.LENGTH_SHORT).show()
     }
 
     private fun fragLabel(mode: Int): String = when (mode) {
@@ -3000,27 +2772,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
         builder.show()
-    }
-
-    /** افزودن کانفیگ شخصی از کلیپ‌بورد، بدون نیاز به تایپ دستی. */
-    private fun importPersonalFromClipboard() {
-        val text = try {
-            val clipboard = getSystemService(android.content.ClipboardManager::class.java)
-            val clip = clipboard?.primaryClip
-            if (clip != null && clip.itemCount > 0) {
-                clip.getItemAt(0).coerceToText(this).toString()
-            } else ""
-        } catch (_: Throwable) {
-            ""
-        }
-        if (text.isBlank()) {
-            Toast.makeText(this, "کلیپ‌بورد خالی است", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val added = PersonalConfigs.addFromText(this, text)
-        val message = if (added > 0) "$added کانفیگ از کلیپ‌بورد اضافه شد ✓" else "کانفیگ معتبری در کلیپ‌بورد نبود"
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-        showPersonalSubscriptionDialog()
     }
 
     private class FlagLionSunView(context: Context) : View(context) {
