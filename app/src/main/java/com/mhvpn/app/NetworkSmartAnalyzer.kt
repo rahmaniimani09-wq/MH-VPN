@@ -3,6 +3,7 @@ package com.mhvpn.app
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.telephony.TelephonyManager
 import java.io.ByteArrayOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -50,6 +51,30 @@ object NetworkSmartAnalyzer {
         val recommendedFragment: Int,
         val recommendedDns: String
     )
+
+    /** کلید شبکهٔ زیرین برای حافظهٔ جدا: «W» برای وای‌فای و «C» + کد اپراتور برای همراه. */
+    @Suppress("DEPRECATION")
+    fun networkKey(context: Context): String {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return "X"
+            var key = "X"
+            for (network in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(network) ?: continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "W"
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) && key == "X") {
+                    val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+                    val op = (tm?.networkOperator ?: "").filter { it.isDigit() }
+                    key = "C$op"
+                }
+            }
+            key
+        } catch (_: Throwable) {
+            "X"
+        }
+    }
 
     fun getSavedEngineMode(context: Context): Int {
         val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

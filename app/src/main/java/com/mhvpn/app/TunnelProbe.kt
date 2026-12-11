@@ -1,8 +1,10 @@
 package com.mhvpn.app
 
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
+import java.net.URL
 
 /**
  * اندازه‌گیری زمان برقراری اتصال TCP از داخل SOCKS تونل.
@@ -31,6 +33,29 @@ object TunnelProbe {
             }
         }
         return -1L
+    }
+
+    /** IP خروجی تونل و کشور آن را از یک سرویس نشانه‌گذاری می‌گیرد؛ در خطا null برمی‌گرداند. */
+    fun fetchExitInfo(socksPort: Int, timeoutMs: Int = 4000): String? {
+        if (socksPort <= 0) return null
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort))
+        return try {
+            val conn = URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy) as HttpURLConnection
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
+            conn.useCaches = false
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+            val ip = body.lineSequence().firstOrNull { it.startsWith("ip=") }?.substringAfter("=")
+            val loc = body.lineSequence().firstOrNull { it.startsWith("loc=") }?.substringAfter("=")
+            when {
+                ip.isNullOrBlank() -> null
+                loc.isNullOrBlank() -> ip
+                else -> "$ip ($loc)"
+            }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun measureTcpConnect(proxy: Proxy, target: String, timeoutMs: Long): Long {

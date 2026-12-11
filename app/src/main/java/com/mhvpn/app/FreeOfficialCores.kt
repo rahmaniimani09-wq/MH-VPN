@@ -147,7 +147,7 @@ object FreeOfficialCores {
 
         val regionKey = preferredRegion.ifBlank { "ALL" }
         val prefs = context.getSharedPreferences(FAST_CACHE_PREFS, Context.MODE_PRIVATE)
-        val poolPrefKey = "pool_SINGBOX_$regionKey"
+        val poolPrefKey = "pool_SINGBOX_${regionKey}_${NetworkSmartAnalyzer.networkKey(context)}"
         val adBlock = AdBlock.isEnabled(context)
         val balancerOn = NetworkSmartAnalyzer.isBalancerEnabled(context)
 
@@ -502,7 +502,7 @@ object FreeOfficialCores {
 
         val regionKey = preferredRegion.ifBlank { "ALL" }
         val prefs = context.getSharedPreferences(FAST_CACHE_PREFS, Context.MODE_PRIVATE)
-        val poolPrefKey = "pool_${filterMode}_$regionKey"
+        val poolPrefKey = "pool_${filterMode}_${regionKey}_${NetworkSmartAnalyzer.networkKey(context)}"
         val adBlock = AdBlock.isEnabled(context)
 
         val attempted = HashSet<String>()

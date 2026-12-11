@@ -35,6 +35,9 @@ class MhVpnService : VpnService() {
         private const val TUN_MTU = 1280
         private const val TUN_IPV4 = "10.10.14.1"
         private const val TUN_IPV4_PREFIX = 30
+        /** آدرس IPv6 تونل؛ ترافیک IPv6 هم از تونل عبور می‌کند تا از اینترنت اصلی نشت نکند. */
+        private const val TUN_IPV6 = "fd00:10:10::1"
+        private const val TUN_IPV6_PREFIX = 126
         /** تغییر شبکه فقط وقتی پذیرفته می‌شود که حداقل این مدت پایدار بماند. */
         private const val NET_CHANGE_DEBOUNCE_MS = 6000L
 
@@ -264,6 +267,9 @@ class MhVpnService : VpnService() {
         registerUnderlyingNetworkWatcher()
         startStatsMonitor()
         appendLog("🟢 تونل فعال شد ($activeEngineLabel • MTU $TUN_MTU • $activeServerLabel)")
+        Thread({
+            TunnelProbe.fetchExitInfo(socksPort)?.let { appendLog("🌍 IP خروجی: $it") }
+        }, "mh-exit-ip").apply { isDaemon = true }.start()
         notifyUi()
     }
 
@@ -276,7 +282,9 @@ class MhVpnService : VpnService() {
                 .setSession("MH VPN")
                 .setMtu(TUN_MTU)
                 .addAddress(TUN_IPV4, TUN_IPV4_PREFIX)
+                .addAddress(TUN_IPV6, TUN_IPV6_PREFIX)
                 .addRoute("0.0.0.0", 0)
+                .addRoute("::", 0)
                 .addDnsServer(customDns)
                 .addDnsServer("8.8.8.8")
 
@@ -294,6 +302,7 @@ class MhVpnService : VpnService() {
                 tunnel:
                   mtu: $TUN_MTU
                   ipv4: $TUN_IPV4
+                  ipv6: '$TUN_IPV6'
                 socks5:
                   port: $socksPort
                   address: 127.0.0.1
@@ -425,7 +434,7 @@ class MhVpnService : VpnService() {
 
                 val autoFailoverSupported = activeEngineMode != 3 && activeEngineMode != 5 && activeEngineMode != 6
                 secondsSinceLastProbe++
-                val probeInterval = if (autoFailoverSupported && consecutiveProbeFailures > 0) 10 else 25
+                val probeInterval = if (autoFailoverSupported && consecutiveProbeFailures > 0) 10 else 15
                 if (secondsSinceLastProbe >= probeInterval && !watchdogChecking &&
                     System.currentTimeMillis() - connectedSinceMs > 18_000L
                 ) {

@@ -51,7 +51,7 @@ object SingBoxConfigBuilder {
             put("tag", "proxy-out")
             put("outbounds", memberTags)
             put("url", "https://www.gstatic.com/generate_204")
-            put("interval", "2m")
+            put("interval", "45s")
             put("tolerance", 80)
         })
         return assemble(members, localSocksPort, adblock)
