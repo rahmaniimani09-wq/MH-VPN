@@ -38,6 +38,10 @@ class MhVpnService : VpnService() {
         /** تغییر شبکه فقط وقتی پذیرفته می‌شود که حداقل این مدت پایدار بماند. */
         private const val NET_CHANGE_DEBOUNCE_MS = 6000L
 
+        /** بزرگ‌ترین بستهٔ خام؛ سرور OpenVPN معمولاً tun-mtu 1500 اعلام می‌کند. */
+        private const val RAW_TUN_MTU = 1500
+        private const val RAW_PACKET_SIZE = 2048
+
         const val STATE_DISCONNECTED = 0
         const val STATE_CONNECTING = 1
         const val STATE_CONNECTED = 2
@@ -94,6 +98,10 @@ class MhVpnService : VpnService() {
     @Volatile private var lastUnderlyingNetType: String? = null
     @Volatile private var pendingNetChangeAtMs: Long = 0L
     private var notifTick = 0
+
+    /** پمپ بسته‌های خام برای موتورهایی که خودشان پروتکل IP را حمل می‌کنند (OpenVPN). */
+    @Volatile private var rawPumpRunning = AtomicBoolean(false)
+    @Volatile private var rawBridge: java.net.Socket? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -182,6 +190,13 @@ class MhVpnService : VpnService() {
                     } else port
                 }
             }
+            TunnelBearEngine.MODE -> {
+                FreeOfficialCores.stopAll()
+                AetherEngine.stop()
+                FirefoxVpnEngine.stop()
+                val port = FreeOfficialCores.findFreeLocalPort()
+                TunnelBearEngine.start(this, port, ::appendLog)
+            }
             1 -> FreeOfficialCores.startRealityEngine(
                 this,
                 this,
@@ -247,7 +262,11 @@ class MhVpnService : VpnService() {
         currentSocksPort = socksPort
         activeSocksPort = socksPort
 
-        val tunOk = startTun2Socks(socksPort, wireGuard?.dns)
+        val tunOk = if (engineMode == TunnelBearEngine.MODE) {
+            startRawTunnel(socksPort)
+        } else {
+            startTun2Socks(socksPort, wireGuard?.dns)
+        }
         if (!tunOk || FreeOfficialCores.isAborted) {
             appendLog("✕ خطا در راه‌اندازی تونل سیستم.")
             disconnectInternal(stopSelfAfter = true)
@@ -280,6 +299,12 @@ class MhVpnService : VpnService() {
                 FreeOfficialCores.lastMeasuredPingMs = livePingMs
                 FreeOfficialCores.activeServerCountry = activeServerLabel
             }
+            TunnelBearEngine.MODE -> {
+                activeServerLabel = "🐻 TunnelBear (${TunnelBearEngine.getCountry(this).label})"
+                livePingMs = 0L
+                FreeOfficialCores.lastMeasuredPingMs = 0L
+                FreeOfficialCores.activeServerCountry = activeServerLabel
+            }
             else -> {
                 activeServerLabel = FreeOfficialCores.activeServerCountry
                 val measured = TunnelProbe.measureRtt(socksPort, samples = 5, timeoutMs = 1800L)
@@ -292,13 +317,15 @@ class MhVpnService : VpnService() {
         registerUnderlyingNetworkWatcher()
         startStatsMonitor()
         appendLog("🟢 تونل فعال شد ($activeEngineLabel • MTU $TUN_MTU • $activeServerLabel)")
-        Thread({
-            TunnelProbe.fetchExitInfo(socksPort)?.let {
-                exitInfo = it
-                appendLog("🌍 IP خروجی: $it")
-                notifyUi()
-            }
-        }, "mh-exit-ip").apply { isDaemon = true }.start()
+        if (activeEngineMode != TunnelBearEngine.MODE) {
+            Thread({
+                TunnelProbe.fetchExitInfo(socksPort)?.let {
+                    exitInfo = it
+                    appendLog("🌍 IP خروجی: $it")
+                    notifyUi()
+                }
+            }, "mh-exit-ip").apply { isDaemon = true }.start()
+        }
         notifyUi()
     }
 
@@ -353,6 +380,7 @@ class MhVpnService : VpnService() {
     }
 
     private fun stopTun2Socks() {
+        stopRawPump()
         if (tproxyRunning.compareAndSet(true, false)) {
             try {
                 TProxyService.TProxyStopService()
@@ -362,6 +390,104 @@ class MhVpnService : VpnService() {
             tunInterface?.close()
         } catch (_: Throwable) { }
         tunInterface = null
+    }
+
+    /**
+     * تونل بستهٔ خام (OpenVPN): رابط TUN ساخته می‌شود و بسته‌های IP بدون هیچ مبدل SOCKS
+     * مستقیم بین رابط و هستهٔ تونل‌بیر جابه‌جا می‌شوند.
+     */
+    private fun startRawTunnel(bridgePort: Int): Boolean {
+        return try {
+            stopTun2Socks()
+
+            val builder = Builder()
+                .setSession("MH VPN")
+                .setMtu(RAW_TUN_MTU)
+                .addAddress(TUN_IPV4, TUN_IPV4_PREFIX)
+                .addRoute("0.0.0.0", 0)
+                .addDnsServer(TunnelBearEngine.dns)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
+            SplitTunnel.apply(builder, this, packageName)
+
+            val pfd = builder.establish() ?: return false
+            tunInterface = pfd
+
+            val socket = TunnelBearEngine.connectBridge(bridgePort)
+            rawBridge = socket
+            rawPumpRunning.set(true)
+
+            val input = java.io.FileInputStream(pfd.fileDescriptor)
+            val output = java.io.FileOutputStream(pfd.fileDescriptor)
+
+            // گوشی → تونل
+            Thread({
+                val buf = ByteArray(RAW_PACKET_SIZE)
+                val header = ByteArray(2)
+                try {
+                    while (rawPumpRunning.get()) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        header[0] = ((n shr 8) and 0xFF).toByte()
+                        header[1] = (n and 0xFF).toByte()
+                        val out = socket.getOutputStream()
+                        out.write(header)
+                        out.write(buf, 0, n)
+                        out.flush()
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    onRawPumpBroken()
+                }
+            }, "mh-raw-up").apply { isDaemon = true }.start()
+
+            // تونل → گوشی
+            Thread({
+                val buf = ByteArray(RAW_PACKET_SIZE)
+                val header = ByteArray(2)
+                try {
+                    val stream = java.io.DataInputStream(socket.getInputStream().buffered())
+                    while (rawPumpRunning.get()) {
+                        stream.readFully(header)
+                        val len = ((header[0].toInt() and 0xFF) shl 8) or (header[1].toInt() and 0xFF)
+                        if (len <= 0 || len > buf.size) break
+                        stream.readFully(buf, 0, len)
+                        output.write(buf, 0, len)
+                        output.flush()
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    onRawPumpBroken()
+                }
+            }, "mh-raw-down").apply { isDaemon = true }.start()
+
+            true
+        } catch (e: Throwable) {
+            appendLog("✕ خطای تونل TunnelBear: ${e.message}")
+            stopTun2Socks()
+            false
+        }
+    }
+
+    /** اگر یکی از دو مسیر پمپ بسته شود، تونل قطع تلقی می‌شود. */
+    private fun onRawPumpBroken() {
+        if (!rawPumpRunning.compareAndSet(true, false)) return
+        runCatching { rawBridge?.close() }
+        rawBridge = null
+        if (currentState == STATE_CONNECTED) {
+            appendLog("⚠ مسیر تونل TunnelBear بسته شد؛ تلاش برای اتصال دوباره...")
+            workerExecutor.execute {
+                if (currentState == STATE_CONNECTED) {
+                    disconnectInternal(stopSelfAfter = false)
+                    connectInternal(forceNextServer = false)
+                }
+            }
+        }
+    }
+
+    private fun stopRawPump() {
+        rawPumpRunning.set(false)
+        runCatching { rawBridge?.close() }
+        rawBridge = null
     }
 
     private fun readTunnelBytes(): Pair<Long, Long> {
@@ -386,6 +512,7 @@ class MhVpnService : VpnService() {
         LanShare.stop()
         AetherEngine.stop()
         FirefoxVpnEngine.stop()
+        TunnelBearEngine.stop()
         FreeOfficialCores.stopAll()
 
         currentState = STATE_DISCONNECTED
@@ -460,7 +587,8 @@ class MhVpnService : VpnService() {
                 }
 
                 val autoFailoverSupported = activeEngineMode != 3 && activeEngineMode != 5 &&
-                    activeEngineMode != 6 && activeEngineMode != WireGuardProfile.MODE
+                    activeEngineMode != 6 && activeEngineMode != WireGuardProfile.MODE &&
+                    activeEngineMode != TunnelBearEngine.MODE
                 secondsSinceLastProbe++
                 val probeInterval = if (autoFailoverSupported && consecutiveProbeFailures > 0) 10 else 15
                 if (secondsSinceLastProbe >= probeInterval && !watchdogChecking &&

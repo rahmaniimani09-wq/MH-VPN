@@ -72,7 +72,7 @@ import java.util.concurrent.atomic.AtomicReference
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        private const val APP_VERSION = "2.1.2"
+        private const val APP_VERSION = "2.1.3"
         private const val TELEGRAM_URL = "https://t.me/mhvpn_official"
         private const val GITHUB_LATEST_API = "https://api.github.com/repos/rahmaniimani09-wq/MH-VPN/releases/latest"
         private const val GITHUB_RELEASES_URL = "https://github.com/rahmaniimani09-wq/MH-VPN/releases"
@@ -503,6 +503,7 @@ class MainActivity : AppCompatActivity() {
                 when (NetworkSmartAnalyzer.getSavedEngineMode(this@MainActivity)) {
                     5 -> showFirefoxAccountDialog()
                     WireGuardProfile.MODE -> showWireGuardProfileDialog()
+                    TunnelBearEngine.MODE -> showTunnelBearLoginDialog()
                     6 -> Toast.makeText(this@MainActivity, "Aether به‌صورت خودکار بهترین سرور کلودفلر را اسکن می‌کند.", Toast.LENGTH_SHORT).show()
                     else -> showCountryAndServerDialog()
                 }
@@ -520,6 +521,7 @@ class MainActivity : AppCompatActivity() {
                 when (NetworkSmartAnalyzer.getSavedEngineMode(this@MainActivity)) {
                     5 -> showFirefoxAccountDialog()
                     WireGuardProfile.MODE -> showWireGuardProfileDialog()
+                    TunnelBearEngine.MODE -> showTunnelBearLoginDialog()
                     6 -> {
                         if (MhVpnService.currentState == MhVpnService.STATE_CONNECTED) {
                             sendServiceAction(MhVpnService.ACTION_SWITCH_SERVER)
@@ -887,6 +889,10 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "ابتدا یک فایل .conf وایرگارد انتخاب کنید.", Toast.LENGTH_LONG).show()
             wireGuardImportLauncher.launch(arrayOf("*/*"))
             return
+        } else if (mode == TunnelBearEngine.MODE && !TunnelBearEngine.isLoggedIn(this)) {
+            Toast.makeText(this, "ابتدا ایمیل و رمز حساب TunnelBear را وارد کنید.", Toast.LENGTH_LONG).show()
+            showTunnelBearLoginDialog()
+            return
         }
         val prepIntent = VpnService.prepare(this)
         if (prepIntent != null) {
@@ -905,7 +911,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun refreshUiState() {
+    internal fun refreshUiState() {
         val stateNow = MhVpnService.currentState
         if (stateNow != lastFeedbackState) {
             if (stateNow == MhVpnService.STATE_CONNECTED) {
@@ -930,6 +936,11 @@ class MainActivity : AppCompatActivity() {
             mode == 6 -> "هسته مستقل Cloudflare WARP / MASQUE"
             mode == WireGuardProfile.MODE -> if (WireGuardProfile.isConfigured(this))
                 "پروفایل WireGuard شما آماده است" else "بدون پروفایل (لمس کنید)"
+            mode == TunnelBearEngine.MODE -> {
+                val email = TunnelBearEngine.getEmail(this)
+                if (email.isNotBlank()) "🐻 TunnelBear: $email • ${TunnelBearEngine.getCountry(this).label}"
+                else "🐻 TunnelBear: وارد نشده (لمس کنید)"
+            }
             pinned != null -> {
                 val latency = if (pinned.pingMs > 0) "TCP ${pinned.pingMs}ms" else "UDP • زمان نامشخص"
                 "سرور انتخابی: ${pinned.country} • $latency"
@@ -940,6 +951,7 @@ class MainActivity : AppCompatActivity() {
         btnSwitchServer.text = when (mode) {
             5 -> "🦊 حساب موزیلا"
             6 -> "⚡ اتصال مجدد"
+            TunnelBearEngine.MODE -> "🐻 حساب TunnelBear"
             WireGuardProfile.MODE -> "🧱 پروفایل"
             else -> "🔄 سرور بعدی"
         }
@@ -1157,6 +1169,7 @@ class MainActivity : AppCompatActivity() {
 
         val engines = listOf(
             Triple(5, "🦊 Firefox VPN", "تونل اختصاصی موزیلا • نیاز به ورود به حساب Firefox"),
+            Triple(TunnelBearEngine.MODE, "🐻 TunnelBear", "ورود با ایمیل و رمز حساب TunnelBear • سرورهای ۱۲ کشور"),
             Triple(6, "⚡ Aether (WARP واقعی)", "هسته مستقل و مستقیم کلودفلر با عبور از DPI (بدون سرور شلوغ عمومی)"),
             Triple(WireGuardProfile.MODE, "🧱 WireGuard (پروفایل شخصی)", "فایل .conf خودتان را وارد کنید و مستقیم وصل شوید"),
             Triple(0, "Psiphon", "پایدار و همه‌کاره برای استفاده روزمره، وب‌گردی و اینستاگرام"),
@@ -2277,7 +2290,8 @@ class MainActivity : AppCompatActivity() {
             SettingEntry("↻", "تازه‌سازی سرورها", "به‌روزرسانی خودکار فهرست سرورها") { showAutoRefreshDialog() },
             SettingEntry("◖))", "لرزش و صدای اتصال", "تنظیم بازخورد هنگام اتصال و قطع") { showFeedbackSettingsDialog() },
             SettingEntry("⚙", "موتورها و DNS", "Firefox، DNSTT و تنظیمات DNS") { showModernSettingsDialog() },
-            SettingEntry("🧱", "پروفایل WireGuard", "انتخاب یا حذف فایل .conf شخصی") { showWireGuardProfileDialog() }
+            SettingEntry("🧱", "پروفایل WireGuard", "انتخاب یا حذف فایل .conf شخصی") { showWireGuardProfileDialog() },
+            SettingEntry("🐻", "حساب TunnelBear", "ایمیل، رمز و انتخاب کشور سرور") { showTunnelBearLoginDialog() }
         )
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -3120,6 +3134,10 @@ class MainActivity : AppCompatActivity() {
         dialog.setContentView(root)
         dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.90).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
         dialog.show()
+    }
+
+    private fun showTunnelBearLoginDialog() {
+        TunnelBearAccountScreen(this).show()
     }
 
     private fun showToggleDialog(
