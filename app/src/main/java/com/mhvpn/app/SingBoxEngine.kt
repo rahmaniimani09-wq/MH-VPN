@@ -34,7 +34,12 @@ object SingBoxEngine {
     fun isAvailable(context: Context): Boolean = binaryFile(context).let { it.exists() && it.canExecute() }
 
     @Synchronized
-    fun start(context: Context, configJson: String, socksPort: Int = DEFAULT_SOCKS_PORT): Boolean {
+    fun start(
+        context: Context,
+        configJson: String,
+        socksPort: Int = DEFAULT_SOCKS_PORT,
+        sensitiveConfig: Boolean = false
+    ): Boolean {
         stop()
         val bin = binaryFile(context)
         if (!bin.exists()) {
@@ -42,14 +47,14 @@ object SingBoxEngine {
             return false
         }
 
-        val workDir = File(context.filesDir, "singbox").apply { mkdirs() }
-        val tmpDir = File(context.cacheDir, "singbox-tmp").apply { mkdirs() }
-        val cfgFile = File(workDir, "config.json")
-        cfgFile.writeText(configJson)
-
         return try {
+            val workDir = File(context.filesDir, "singbox").apply { mkdirs() }
+            val tmpDir = File(context.cacheDir, "singbox-tmp").apply { mkdirs() }
+            val configSource = if (sensitiveConfig) "stdin" else {
+                File(workDir, "config.json").apply { writeText(configJson) }.absolutePath
+            }
             stopping = false
-            val pb = ProcessBuilder(bin.absolutePath, "run", "-c", cfgFile.absolutePath)
+            val pb = ProcessBuilder(bin.absolutePath, "run", "-c", configSource)
                 .directory(workDir)
                 .redirectErrorStream(true)
             pb.environment().apply {
@@ -63,15 +68,16 @@ object SingBoxEngine {
                 runCatching {
                     p.inputStream.bufferedReader().useLines { lines ->
                         lines.forEach { line ->
-                            if (line.isNotBlank()) Log.d(TAG, line.take(250))
+                            if (!sensitiveConfig && line.isNotBlank()) Log.d(TAG, line.take(250))
                         }
                     }
                 }
             }, "mh-singbox-log").apply { isDaemon = true }.start()
 
-            awaitPortOpen(socksPort, 4000L)
+            p.outputStream.use { if (sensitiveConfig) it.write(configJson.toByteArray(Charsets.UTF_8)) }
+            awaitPortOpen(socksPort, 4000L).also { if (!it) stop() }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to start sing-box: ${e.message}")
+            Log.e(TAG, if (sensitiveConfig) "Failed to start private sing-box profile" else "Failed to start sing-box: ${e.message}")
             stop()
             false
         }

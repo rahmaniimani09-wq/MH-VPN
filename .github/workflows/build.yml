@@ -1,4 +1,4 @@
-name: Build MH VPN v2.1.1
+name: Build MH VPN v2.1.2
 
 on:
   push:
@@ -266,26 +266,25 @@ jobs:
 
       - name: Rename Release APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.1.1.apk
+          cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.1.2.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MH-VPN-v2.1.1
-          path: MH-VPN-v2.1.1.apk
+          name: MH-VPN-v2.1.2
+          path: MH-VPN-v2.1.2.apk
 
-      - name: Publish GitHub Release v2.1.1
+      - name: Publish GitHub Release v2.1.2
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.1.1
-          name: MH VPN v2.1.1
+          tag_name: v2.1.2
+          name: MH VPN v2.1.2
           body: |
+            - پروفایل WireGuard شخصی: انتخاب فایل .conf و اتصال مستقیم بدون سرور عمومی
             - حافظهٔ سرور جدا برای هر شبکه (وای‌فای و هر اپراتور همراه)
-            - بستن نشت ترافیک IPv6 از تونل
             - نمایش IP و کشور خروجی بعد از اتصال
             - تشخیص سریع‌تر قطع تونل و انتخاب سریع‌تر سرور در بالانسر
-            - اصلاح نمایش تأخیر: اندازه‌گیری TCP از مسیر تونل
-            - نسخه 2.1.1 • نصب مستقیم روی نسخه قبلی با کلید امضای دائمی
-          files: MH-VPN-v2.1.1.apk
+            - نسخه 2.1.2 • نصب مستقیم روی نسخه قبلی با کلید امضای دائمی
+          files: MH-VPN-v2.1.2.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

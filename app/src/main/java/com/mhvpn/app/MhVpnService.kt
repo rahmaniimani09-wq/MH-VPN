@@ -35,9 +35,6 @@ class MhVpnService : VpnService() {
         private const val TUN_MTU = 1280
         private const val TUN_IPV4 = "10.10.14.1"
         private const val TUN_IPV4_PREFIX = 30
-        /** آدرس IPv6 تونل؛ ترافیک IPv6 هم از تونل عبور می‌کند تا از اینترنت اصلی نشت نکند. */
-        private const val TUN_IPV6 = "fd00:10:10::1"
-        private const val TUN_IPV6_PREFIX = 126
         /** تغییر شبکه فقط وقتی پذیرفته می‌شود که حداقل این مدت پایدار بماند. */
         private const val NET_CHANGE_DEBOUNCE_MS = 6000L
 
@@ -50,6 +47,7 @@ class MhVpnService : VpnService() {
         @Volatile var activeEngineLabel: String = "Psiphon"
         @Volatile var activeServerLabel: String = "—"
         @Volatile var livePingMs: Long = 0L
+        @Volatile var exitInfo: String? = null
         @Volatile var rxSpeedBps: Long = 0L
         @Volatile var txSpeedBps: Long = 0L
         @Volatile var activeSocksPort: Int = -1
@@ -148,6 +146,7 @@ class MhVpnService : VpnService() {
         watchdogChecking = false
         currentSocksPort = -1
         activeSocksPort = -1
+        exitInfo = null
 
         val engineMode = NetworkSmartAnalyzer.getSavedEngineMode(this)
         activeEngineMode = engineMode
@@ -163,7 +162,26 @@ class MhVpnService : VpnService() {
 
         appendLog("▶ شروع اتصال با: $activeEngineLabel")
 
+        val wireGuard = if (engineMode == WireGuardProfile.MODE) WireGuardProfile.load(this) else null
         val socksPort = when (engineMode) {
+            WireGuardProfile.MODE -> {
+                if (wireGuard == null) {
+                    appendLog("✕ ابتدا یک پروفایل WireGuard معتبر وارد کنید.")
+                    -1
+                } else {
+                    val port = FreeOfficialCores.findFreeLocalPort()
+                    FreeOfficialCores.stopAll()
+                    FirefoxVpnEngine.stop()
+                    AetherEngine.stop()
+                    if (!SingBoxEngine.start(this, wireGuard.buildConfig(port), port, sensitiveConfig = true)) {
+                        appendLog("✕ هستهٔ WireGuard راه‌اندازی نشد.")
+                        -1
+                    } else if (FreeOfficialCores.isAborted || TunnelProbe.measureRtt(port, samples = 1, timeoutMs = 1800L) <= 0) {
+                        appendLog("✕ عبور ترافیک از پروفایل WireGuard تأیید نشد.")
+                        -1
+                    } else port
+                }
+            }
             1 -> FreeOfficialCores.startRealityEngine(
                 this,
                 this,
@@ -229,7 +247,7 @@ class MhVpnService : VpnService() {
         currentSocksPort = socksPort
         activeSocksPort = socksPort
 
-        val tunOk = startTun2Socks(socksPort)
+        val tunOk = startTun2Socks(socksPort, wireGuard?.dns)
         if (!tunOk || FreeOfficialCores.isAborted) {
             appendLog("✕ خطا در راه‌اندازی تونل سیستم.")
             disconnectInternal(stopSelfAfter = true)
@@ -255,6 +273,13 @@ class MhVpnService : VpnService() {
                 FreeOfficialCores.lastMeasuredPingMs = livePingMs
                 FreeOfficialCores.activeServerCountry = activeServerLabel
             }
+            WireGuardProfile.MODE -> {
+                activeServerLabel = "🧱 WireGuard (${wireGuard?.endpoint ?: "پروفایل دستی"})"
+                val measured = TunnelProbe.measureRtt(socksPort, samples = 5, timeoutMs = 1800L)
+                livePingMs = if (measured > 0) measured else 0L
+                FreeOfficialCores.lastMeasuredPingMs = livePingMs
+                FreeOfficialCores.activeServerCountry = activeServerLabel
+            }
             else -> {
                 activeServerLabel = FreeOfficialCores.activeServerCountry
                 val measured = TunnelProbe.measureRtt(socksPort, samples = 5, timeoutMs = 1800L)
@@ -268,25 +293,27 @@ class MhVpnService : VpnService() {
         startStatsMonitor()
         appendLog("🟢 تونل فعال شد ($activeEngineLabel • MTU $TUN_MTU • $activeServerLabel)")
         Thread({
-            TunnelProbe.fetchExitInfo(socksPort)?.let { appendLog("🌍 IP خروجی: $it") }
+            TunnelProbe.fetchExitInfo(socksPort)?.let {
+                exitInfo = it
+                appendLog("🌍 IP خروجی: $it")
+                notifyUi()
+            }
         }, "mh-exit-ip").apply { isDaemon = true }.start()
         notifyUi()
     }
 
-    private fun startTun2Socks(socksPort: Int): Boolean {
+    private fun startTun2Socks(socksPort: Int, profileDns: String?): Boolean {
         return try {
             stopTun2Socks()
 
-            val customDns = NetworkSmartAnalyzer.getCustomDns(this)
+            val customDns = profileDns ?: NetworkSmartAnalyzer.getCustomDns(this)
             val builder = Builder()
                 .setSession("MH VPN")
                 .setMtu(TUN_MTU)
                 .addAddress(TUN_IPV4, TUN_IPV4_PREFIX)
-                .addAddress(TUN_IPV6, TUN_IPV6_PREFIX)
                 .addRoute("0.0.0.0", 0)
-                .addRoute("::", 0)
                 .addDnsServer(customDns)
-                .addDnsServer("8.8.8.8")
+            if (profileDns == null && customDns != "8.8.8.8") builder.addDnsServer("8.8.8.8")
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 builder.setMetered(false)
@@ -302,7 +329,6 @@ class MhVpnService : VpnService() {
                 tunnel:
                   mtu: $TUN_MTU
                   ipv4: $TUN_IPV4
-                  ipv6: '$TUN_IPV6'
                 socks5:
                   port: $socksPort
                   address: 127.0.0.1
@@ -374,6 +400,7 @@ class MhVpnService : VpnService() {
         currentSocksPort = -1
         activeSocksPort = -1
         activeEngineModePublic = -1
+        exitInfo = null
         notifyUi()
 
         if (stopSelfAfter) {
@@ -432,7 +459,8 @@ class MhVpnService : VpnService() {
                     return@scheduleAtFixedRate
                 }
 
-                val autoFailoverSupported = activeEngineMode != 3 && activeEngineMode != 5 && activeEngineMode != 6
+                val autoFailoverSupported = activeEngineMode != 3 && activeEngineMode != 5 &&
+                    activeEngineMode != 6 && activeEngineMode != WireGuardProfile.MODE
                 secondsSinceLastProbe++
                 val probeInterval = if (autoFailoverSupported && consecutiveProbeFailures > 0) 10 else 15
                 if (secondsSinceLastProbe >= probeInterval && !watchdogChecking &&

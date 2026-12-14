@@ -72,7 +72,7 @@ import java.util.concurrent.atomic.AtomicReference
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        private const val APP_VERSION = "2.1.1"
+        private const val APP_VERSION = "2.1.2"
         private const val TELEGRAM_URL = "https://t.me/mhvpn_official"
         private const val GITHUB_LATEST_API = "https://api.github.com/repos/rahmaniimani09-wq/MH-VPN/releases/latest"
         private const val GITHUB_RELEASES_URL = "https://github.com/rahmaniimani09-wq/MH-VPN/releases"
@@ -116,6 +116,25 @@ class MainActivity : AppCompatActivity() {
             sendServiceAction(MhVpnService.ACTION_CONNECT)
         } else {
             Toast.makeText(this, "اجازه ایجاد اتصال VPN داده نشد.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val wireGuardImportLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        bgExecutor.execute {
+            val imported = runCatching {
+                val input = contentResolver.openInputStream(uri) ?: error("Missing profile")
+                input.use { WireGuardProfile.importProfile(this, it) }
+            }.isSuccess
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                if (imported) {
+                    NetworkSmartAnalyzer.setSavedEngineMode(this, WireGuardProfile.MODE)
+                    refreshUiState()
+                }
+                Toast.makeText(this, if (imported) "پروفایل ذخیره شد؛ برای استفاده اتصال را دوباره برقرار کنید."
+                    else "فایل خوانده نشد یا قالب آن پشتیبانی نمی‌شود.", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -483,6 +502,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 when (NetworkSmartAnalyzer.getSavedEngineMode(this@MainActivity)) {
                     5 -> showFirefoxAccountDialog()
+                    WireGuardProfile.MODE -> showWireGuardProfileDialog()
                     6 -> Toast.makeText(this@MainActivity, "Aether به‌صورت خودکار بهترین سرور کلودفلر را اسکن می‌کند.", Toast.LENGTH_SHORT).show()
                     else -> showCountryAndServerDialog()
                 }
@@ -499,6 +519,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 when (NetworkSmartAnalyzer.getSavedEngineMode(this@MainActivity)) {
                     5 -> showFirefoxAccountDialog()
+                    WireGuardProfile.MODE -> showWireGuardProfileDialog()
                     6 -> {
                         if (MhVpnService.currentState == MhVpnService.STATE_CONNECTED) {
                             sendServiceAction(MhVpnService.ACTION_SWITCH_SERVER)
@@ -862,6 +883,10 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "ابتدا وارد حساب فایرفاکس (موزیلا) شوید.", Toast.LENGTH_LONG).show()
             showFirefoxAccountDialog()
             return
+        } else if (mode == WireGuardProfile.MODE && !WireGuardProfile.isConfigured(this)) {
+            Toast.makeText(this, "ابتدا یک فایل .conf وایرگارد انتخاب کنید.", Toast.LENGTH_LONG).show()
+            wireGuardImportLauncher.launch(arrayOf("*/*"))
+            return
         }
         val prepIntent = VpnService.prepare(this)
         if (prepIntent != null) {
@@ -903,6 +928,8 @@ class MainActivity : AppCompatActivity() {
                 if (email.isNotBlank()) "اکانت موزیلا: $email" else "اکانت موزیلا: وارد نشده (لمس کنید)"
             }
             mode == 6 -> "هسته مستقل Cloudflare WARP / MASQUE"
+            mode == WireGuardProfile.MODE -> if (WireGuardProfile.isConfigured(this))
+                "پروفایل WireGuard شما آماده است" else "بدون پروفایل (لمس کنید)"
             pinned != null -> {
                 val latency = if (pinned.pingMs > 0) "TCP ${pinned.pingMs}ms" else "UDP • زمان نامشخص"
                 "سرور انتخابی: ${pinned.country} • $latency"
@@ -913,6 +940,7 @@ class MainActivity : AppCompatActivity() {
         btnSwitchServer.text = when (mode) {
             5 -> "🦊 حساب موزیلا"
             6 -> "⚡ اتصال مجدد"
+            WireGuardProfile.MODE -> "🧱 پروفایل"
             else -> "🔄 سرور بعدی"
         }
 
@@ -1130,6 +1158,7 @@ class MainActivity : AppCompatActivity() {
         val engines = listOf(
             Triple(5, "🦊 Firefox VPN", "تونل اختصاصی موزیلا • نیاز به ورود به حساب Firefox"),
             Triple(6, "⚡ Aether (WARP واقعی)", "هسته مستقل و مستقیم کلودفلر با عبور از DPI (بدون سرور شلوغ عمومی)"),
+            Triple(WireGuardProfile.MODE, "🧱 WireGuard (پروفایل شخصی)", "فایل .conf خودتان را وارد کنید و مستقیم وصل شوید"),
             Triple(0, "Psiphon", "پایدار و همه‌کاره برای استفاده روزمره، وب‌گردی و اینستاگرام"),
             Triple(4, "WARP", "سرعت دانلود بالا و پینگ مناسب برای بازی‌های آنلاین"),
             Triple(1, "Argo", "ضد‌فیلتر پیشرفته برای عبور از محدودیت‌های شدید اپراتورها"),
@@ -2247,7 +2276,8 @@ class MainActivity : AppCompatActivity() {
             SettingEntry("🛡", "مسدودسازی تبلیغات", "فیلتر تبلیغات و ردیاب‌ها") { showAdBlockDialog() },
             SettingEntry("↻", "تازه‌سازی سرورها", "به‌روزرسانی خودکار فهرست سرورها") { showAutoRefreshDialog() },
             SettingEntry("◖))", "لرزش و صدای اتصال", "تنظیم بازخورد هنگام اتصال و قطع") { showFeedbackSettingsDialog() },
-            SettingEntry("⚙", "موتورها و DNS", "Firefox، DNSTT و تنظیمات DNS") { showModernSettingsDialog() }
+            SettingEntry("⚙", "موتورها و DNS", "Firefox، DNSTT و تنظیمات DNS") { showModernSettingsDialog() },
+            SettingEntry("🧱", "پروفایل WireGuard", "انتخاب یا حذف فایل .conf شخصی") { showWireGuardProfileDialog() }
         )
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -2831,7 +2861,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         card.addView(TextView(this).apply {
-            text = "نسخه فعلی: $APP_VERSION\nچندموتوره پرسرعت (Aether WARP • Psiphon • WARP • Argo • Lantern • Firefox • DNSTT)\nمجوز: GNU AGPL v3 • © MH VPN"
+            text = "نسخه فعلی: $APP_VERSION\nچندموتوره پرسرعت (Aether WARP • Psiphon • WARP • Argo • Lantern • Firefox • DNSTT • WireGuard)\nمجوز: GNU AGPL v3 • © MH VPN"
             textSize = 12.2f
             setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
@@ -3010,6 +3040,87 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ── امکانات نسخهٔ ۲.۱.۰ ─────────────────────────────────────────────────────────
+
+    private fun showWireGuardProfileDialog() {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(18), dp(20), dp(18), dp(16))
+            background = roundedBg(Color.parseColor("#131B2E"), 24, Color.parseColor("#334155"))
+        }
+
+        root.addView(TextView(this).apply {
+            text = "🧱 پروفایل WireGuard"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(10))
+        })
+
+        root.addView(TextView(this).apply {
+            text = "فایل .conf خودتان را انتخاب کنید. اتصال مستقیم و بدون سرور عمومی برقرار می‌شود."
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(12))
+        })
+
+        val configured = WireGuardProfile.isConfigured(this)
+        root.addView(TextView(this).apply {
+            text = if (configured) "وضعیت: پروفایل ذخیره شده ✓" else "وضعیت: پروفایلی ذخیره نشده"
+            textSize = 13.5f
+            setTextColor(if (configured) Color.parseColor("#34D399") else Color.parseColor("#FBBF24"))
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(14))
+        })
+
+        fun actionCard(title: String, enabled: Boolean, onClick: () -> Unit): LinearLayout =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                gravity = Gravity.CENTER
+                background = roundedBg(
+                    Color.parseColor("#1B253B"), 16, Color.parseColor("#2E3B55")
+                )
+                alpha = if (enabled) 1f else 0.5f
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(9) }
+                addView(TextView(this@MainActivity).apply {
+                    text = title
+                    textSize = 14.5f
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    typeface = Typeface.DEFAULT_BOLD
+                })
+                setOnClickListener {
+                    if (enabled) {
+                        dialog.dismiss()
+                        onClick()
+                    }
+                }
+            }
+
+        root.addView(actionCard("📂 انتخاب فایل .conf", true) {
+            wireGuardImportLauncher.launch(arrayOf("*/*"))
+        })
+        root.addView(actionCard("🗑 حذف پروفایل ذخیره‌شده", configured) {
+            WireGuardProfile.remove(this)
+            Toast.makeText(this, "پروفایل حذف شد", Toast.LENGTH_SHORT).show()
+            showWireGuardProfileDialog()
+        })
+        root.addView(actionCard("بستن", true) { })
+
+        dialog.setContentView(root)
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.90).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        dialog.show()
+    }
 
     private fun showToggleDialog(
         title: String,
