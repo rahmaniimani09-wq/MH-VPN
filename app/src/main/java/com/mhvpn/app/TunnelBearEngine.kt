@@ -98,8 +98,8 @@ object TunnelBearEngine {
     /**
      * فایل کانفیگ OpenVPN و فایل اعتبارنامه را می‌سازد.
      *
-     * فایل اعتبارنامه فقط در حافظهٔ خصوصی برنامه نوشته می‌شود و بلافاصله پس از
-     * خواندن توسط هسته حذف می‌شود.
+     * فایل اعتبارنامه فقط در حافظهٔ خصوصی برنامه نوشته می‌شود و پس از تأیید
+     * احراز هویت توسط هسته حذف می‌شود.
      */
     private fun writeConfig(context: Context): File {
         val dir = workDir(context)
@@ -189,6 +189,10 @@ object TunnelBearEngine {
                 stop()
                 -1
             } else {
+                val credentials = File(dir, "credentials.txt")
+                if (credentials.exists() && !credentials.delete()) {
+                    onLog("⚠ حذف فایل موقت اعتبارنامهٔ TunnelBear ناموفق بود.")
+                }
                 onLog("✓ تونل TunnelBear آماده شد (${getCountry(context).label})")
                 socksPort
             }

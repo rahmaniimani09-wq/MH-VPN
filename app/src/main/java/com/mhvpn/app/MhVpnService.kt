@@ -93,6 +93,7 @@ class MhVpnService : VpnService() {
     @Volatile private var watchdogChecking = false
     @Volatile private var activeEngineMode = 0
     @Volatile private var currentSocksPort = -1
+    @Volatile private var activeWarpEndpoint: String? = null
 
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var lastUnderlyingNetType: String? = null
@@ -154,6 +155,7 @@ class MhVpnService : VpnService() {
         watchdogChecking = false
         currentSocksPort = -1
         activeSocksPort = -1
+        activeWarpEndpoint = null
         exitInfo = null
 
         val engineMode = NetworkSmartAnalyzer.getSavedEngineMode(this)
@@ -170,11 +172,12 @@ class MhVpnService : VpnService() {
 
         appendLog("▶ شروع اتصال با: $activeEngineLabel")
 
-        val wireGuard = if (engineMode == WireGuardProfile.MODE) WireGuardProfile.load(this) else null
+        val wireGuard = if (engineMode == WireGuardProfile.MODE || engineMode == PublicWireGuardEngine.MODE)
+            WireGuardProfile.load(this, engineMode) else null
         val socksPort = when (engineMode) {
-            WireGuardProfile.MODE -> {
+            WireGuardProfile.MODE, PublicWireGuardEngine.MODE -> {
                 if (wireGuard == null) {
-                    appendLog("✕ ابتدا یک پروفایل WireGuard معتبر وارد کنید.")
+                    appendLog("✕ ابتدا فایل .conf مربوط به WireGuard را وارد کنید.")
                     -1
                 } else {
                     val port = FreeOfficialCores.findFreeLocalPort()
@@ -189,6 +192,12 @@ class MhVpnService : VpnService() {
                         -1
                     } else port
                 }
+            }
+            WarpWireGuardEngine.MODE -> {
+                FreeOfficialCores.stopAll()
+                FirefoxVpnEngine.stop()
+                AetherEngine.stop()
+                startWarpWireGuard(FreeOfficialCores.findFreeLocalPort())
             }
             TunnelBearEngine.MODE -> {
                 FreeOfficialCores.stopAll()
@@ -262,10 +271,14 @@ class MhVpnService : VpnService() {
         currentSocksPort = socksPort
         activeSocksPort = socksPort
 
+        val tunnelDns = when {
+            engineMode == WarpWireGuardEngine.MODE -> "1.1.1.1"
+            else -> wireGuard?.dns
+        }
         val tunOk = if (engineMode == TunnelBearEngine.MODE) {
             startRawTunnel(socksPort)
         } else {
-            startTun2Socks(socksPort, wireGuard?.dns)
+            startTun2Socks(socksPort, tunnelDns)
         }
         if (!tunOk || FreeOfficialCores.isAborted) {
             appendLog("✕ خطا در راه‌اندازی تونل سیستم.")
@@ -292,8 +305,17 @@ class MhVpnService : VpnService() {
                 FreeOfficialCores.lastMeasuredPingMs = livePingMs
                 FreeOfficialCores.activeServerCountry = activeServerLabel
             }
-            WireGuardProfile.MODE -> {
-                activeServerLabel = "🧱 WireGuard (${wireGuard?.endpoint ?: "پروفایل دستی"})"
+            WarpWireGuardEngine.MODE -> {
+                val endpoint = activeWarpEndpoint ?: WarpWireGuardEngine.endpoint(this)
+                activeServerLabel = "🌐 WARP/WireGuard ($endpoint)"
+                val measured = TunnelProbe.measureRtt(socksPort, samples = 5, timeoutMs = 1800L)
+                livePingMs = if (measured > 0) measured else 0L
+                FreeOfficialCores.lastMeasuredPingMs = livePingMs
+                FreeOfficialCores.activeServerCountry = activeServerLabel
+            }
+            WireGuardProfile.MODE, PublicWireGuardEngine.MODE -> {
+                val label = if (engineMode == PublicWireGuardEngine.MODE) "Public WireGuard" else "WireGuard"
+                activeServerLabel = "🧱 $label (${wireGuard?.endpoint ?: "پروفایل"})"
                 val measured = TunnelProbe.measureRtt(socksPort, samples = 5, timeoutMs = 1800L)
                 livePingMs = if (measured > 0) measured else 0L
                 FreeOfficialCores.lastMeasuredPingMs = livePingMs
@@ -327,6 +349,36 @@ class MhVpnService : VpnService() {
             }, "mh-exit-ip").apply { isDaemon = true }.start()
         }
         notifyUi()
+    }
+
+    private fun startWarpWireGuard(socksPort: Int): Int {
+        if (socksPort <= 0) return -1
+        if (!WarpWireGuardEngine.isRegistered(this) && !WarpWireGuardEngine.register(this, ::appendLog)) return -1
+
+        val cleanIps = WarpWireGuardEngine.cleanIpCandidates(this)
+        val attempts: List<String?> = cleanIps + listOf<String?>(null)
+        for (endpointOverride in attempts) {
+            if (FreeOfficialCores.isAborted) return -1
+            val config = WarpWireGuardEngine.buildConfig(this, socksPort, endpointOverride)
+            if (config == null) {
+                appendLog("✕ پروفایل WARP WireGuard ناقص است؛ ثبت دستگاه را دوباره انجام دهید.")
+                return -1
+            }
+            val endpoint = endpointOverride ?: WarpWireGuardEngine.endpoint(this)
+            appendLog(if (endpointOverride != null) "🔎 آزمون تونل واقعی روی IP تمیز $endpoint..." else "🌐 آزمون endpoint اصلی WARP...")
+            if (SingBoxEngine.start(this, config, socksPort, sensitiveConfig = true)) {
+                val ping = TunnelProbe.measureRtt(socksPort, samples = 1, timeoutMs = 1800L)
+                if (ping > 0 && !FreeOfficialCores.isAborted) {
+                    activeWarpEndpoint = endpoint
+                    appendLog("✓ تونل WARP WireGuard پاسخ‌گو است (${ping}ms)")
+                    return socksPort
+                }
+            }
+            SingBoxEngine.stop()
+            if (endpointOverride != null) appendLog("⚠ این IP تونل UDP را برقرار نکرد؛ IP تمیز بعدی آزمایش می‌شود.")
+        }
+        appendLog("✕ تونل WARP WireGuard برقرار نشد؛ دسترسی UDP شبکه را بررسی کنید.")
+        return -1
     }
 
     private fun startTun2Socks(socksPort: Int, profileDns: String?): Boolean {
@@ -588,7 +640,8 @@ class MhVpnService : VpnService() {
 
                 val autoFailoverSupported = activeEngineMode != 3 && activeEngineMode != 5 &&
                     activeEngineMode != 6 && activeEngineMode != WireGuardProfile.MODE &&
-                    activeEngineMode != TunnelBearEngine.MODE
+                    activeEngineMode != TunnelBearEngine.MODE && activeEngineMode != WarpWireGuardEngine.MODE &&
+                    activeEngineMode != PublicWireGuardEngine.MODE
                 secondsSinceLastProbe++
                 val probeInterval = if (autoFailoverSupported && consecutiveProbeFailures > 0) 10 else 15
                 if (secondsSinceLastProbe >= probeInterval && !watchdogChecking &&

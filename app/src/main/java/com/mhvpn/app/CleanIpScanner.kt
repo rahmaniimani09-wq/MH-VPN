@@ -2,9 +2,11 @@ package com.mhvpn.app
 
 import kotlinx.coroutines.*
 import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 import kotlin.random.Random
@@ -66,13 +68,21 @@ object CleanIpScanner {
     private fun testTlsHandshake(factory: SSLSocketFactory, ip: String, timeoutMs: Int): Long {
         return try {
             val start = System.currentTimeMillis()
-            val socket = factory.createSocket() as SSLSocket
-            socket.connect(InetSocketAddress(ip, 443), timeoutMs)
-            socket.soTimeout = timeoutMs
-            socket.startHandshake()
-            val elapsed = System.currentTimeMillis() - start
-            socket.close()
-            elapsed
+            Socket().use { transport ->
+                transport.connect(InetSocketAddress(ip, 443), timeoutMs)
+                transport.soTimeout = timeoutMs
+                (factory.createSocket(transport, TLS_HOST, 443, true) as SSLSocket).use { tls ->
+                    tls.soTimeout = timeoutMs
+                    tls.sslParameters = tls.sslParameters.apply {
+                        serverNames = listOf(SNIHostName(TLS_HOST))
+                        endpointIdentificationAlgorithm = "HTTPS"
+                    }
+                    tls.startHandshake()
+                }
+            }
+            System.currentTimeMillis() - start
         } catch (_: Exception) { -1L }
     }
+
+    private const val TLS_HOST = "www.cloudflare.com"
 }

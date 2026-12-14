@@ -59,6 +59,7 @@ import androidx.drawerlayout.widget.DrawerLayout
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -119,17 +120,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var pendingWireGuardImportMode = WireGuardProfile.MODE
+
     private val wireGuardImportLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
+        val targetMode = pendingWireGuardImportMode
         bgExecutor.execute {
             val imported = runCatching {
                 val input = contentResolver.openInputStream(uri) ?: error("Missing profile")
-                input.use { WireGuardProfile.importProfile(this, it) }
+                input.use { WireGuardProfile.importProfile(this, it, targetMode) }
             }.isSuccess
             mainHandler.post {
                 if (isFinishing || isDestroyed) return@post
                 if (imported) {
-                    NetworkSmartAnalyzer.setSavedEngineMode(this, WireGuardProfile.MODE)
+                    NetworkSmartAnalyzer.setSavedEngineMode(this, targetMode)
                     refreshUiState()
                 }
                 Toast.makeText(this, if (imported) "پروفایل ذخیره شد؛ برای استفاده اتصال را دوباره برقرار کنید."
@@ -503,7 +507,9 @@ class MainActivity : AppCompatActivity() {
                 when (NetworkSmartAnalyzer.getSavedEngineMode(this@MainActivity)) {
                     5 -> showFirefoxAccountDialog()
                     WireGuardProfile.MODE -> showWireGuardProfileDialog()
+                    PublicWireGuardEngine.MODE -> openWireGuardProfileImport(PublicWireGuardEngine.MODE)
                     TunnelBearEngine.MODE -> showTunnelBearLoginDialog()
+                    WarpWireGuardEngine.MODE -> showWarpCleanIpScanner()
                     6 -> Toast.makeText(this@MainActivity, "Aether به‌صورت خودکار بهترین سرور کلودفلر را اسکن می‌کند.", Toast.LENGTH_SHORT).show()
                     else -> showCountryAndServerDialog()
                 }
@@ -521,7 +527,9 @@ class MainActivity : AppCompatActivity() {
                 when (NetworkSmartAnalyzer.getSavedEngineMode(this@MainActivity)) {
                     5 -> showFirefoxAccountDialog()
                     WireGuardProfile.MODE -> showWireGuardProfileDialog()
+                    PublicWireGuardEngine.MODE -> openWireGuardProfileImport(PublicWireGuardEngine.MODE)
                     TunnelBearEngine.MODE -> showTunnelBearLoginDialog()
+                    WarpWireGuardEngine.MODE -> showWarpCleanIpScanner()
                     6 -> {
                         if (MhVpnService.currentState == MhVpnService.STATE_CONNECTED) {
                             sendServiceAction(MhVpnService.ACTION_SWITCH_SERVER)
@@ -872,6 +880,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openWireGuardProfileImport(mode: Int) {
+        if (mode != WireGuardProfile.MODE && mode != PublicWireGuardEngine.MODE) return
+        pendingWireGuardImportMode = mode
+        wireGuardImportLauncher.launch(arrayOf("*/*"))
+    }
+
     private fun startConnectFlow() {
         val mode = NetworkSmartAnalyzer.getSavedEngineMode(this)
         if (mode == 3) {
@@ -885,9 +899,11 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "ابتدا وارد حساب فایرفاکس (موزیلا) شوید.", Toast.LENGTH_LONG).show()
             showFirefoxAccountDialog()
             return
-        } else if (mode == WireGuardProfile.MODE && !WireGuardProfile.isConfigured(this)) {
-            Toast.makeText(this, "ابتدا یک فایل .conf وایرگارد انتخاب کنید.", Toast.LENGTH_LONG).show()
-            wireGuardImportLauncher.launch(arrayOf("*/*"))
+        } else if ((mode == WireGuardProfile.MODE || mode == PublicWireGuardEngine.MODE) &&
+            !WireGuardProfile.isConfigured(this, mode)
+        ) {
+            Toast.makeText(this, "ابتدا فایل .conf سرور WireGuard را وارد کنید.", Toast.LENGTH_LONG).show()
+            openWireGuardProfileImport(mode)
             return
         } else if (mode == TunnelBearEngine.MODE && !TunnelBearEngine.isLoggedIn(this)) {
             Toast.makeText(this, "ابتدا ایمیل و رمز حساب TunnelBear را وارد کنید.", Toast.LENGTH_LONG).show()
@@ -934,8 +950,17 @@ class MainActivity : AppCompatActivity() {
                 if (email.isNotBlank()) "اکانت موزیلا: $email" else "اکانت موزیلا: وارد نشده (لمس کنید)"
             }
             mode == 6 -> "هسته مستقل Cloudflare WARP / MASQUE"
+            mode == WarpWireGuardEngine.MODE -> {
+                val ip = WarpWireGuardEngine.cleanIp(this)
+                if (!WarpWireGuardEngine.isRegistered(this)) "WARP WireGuard: هنگام اتصال ثبت می‌شود"
+                else if (ip != null) "WARP WireGuard • IP انتخابی: $ip"
+                else "WARP WireGuard • برای اسکن IP تمیز لمس کنید"
+            }
             mode == WireGuardProfile.MODE -> if (WireGuardProfile.isConfigured(this))
                 "پروفایل WireGuard شما آماده است" else "بدون پروفایل (لمس کنید)"
+            mode == PublicWireGuardEngine.MODE -> PublicWireGuardEngine.load(this)?.let {
+                "Public WireGuard • ${it.endpoint}"
+            } ?: "فایل .conf سرور عمومی را وارد کنید"
             mode == TunnelBearEngine.MODE -> {
                 val email = TunnelBearEngine.getEmail(this)
                 if (email.isNotBlank()) "🐻 TunnelBear: $email • ${TunnelBearEngine.getCountry(this).label}"
@@ -951,6 +976,8 @@ class MainActivity : AppCompatActivity() {
         btnSwitchServer.text = when (mode) {
             5 -> "🦊 حساب موزیلا"
             6 -> "⚡ اتصال مجدد"
+            WarpWireGuardEngine.MODE -> "🔎 اسکن IP تمیز"
+            PublicWireGuardEngine.MODE -> "📄 فایل سرور"
             TunnelBearEngine.MODE -> "🐻 حساب TunnelBear"
             WireGuardProfile.MODE -> "🧱 پروفایل"
             else -> "🔄 سرور بعدی"
@@ -1170,8 +1197,10 @@ class MainActivity : AppCompatActivity() {
         val engines = listOf(
             Triple(5, "🦊 Firefox VPN", "تونل اختصاصی موزیلا • نیاز به ورود به حساب Firefox"),
             Triple(TunnelBearEngine.MODE, "🐻 TunnelBear", "ورود با ایمیل و رمز حساب TunnelBear • سرورهای ۱۲ کشور"),
+            Triple(WarpWireGuardEngine.MODE, "🌐 WARP over WireGuard", "ثبت دستگاه کلودفلر • اسکن و آزمون خودکار IPهای تمیز"),
             Triple(6, "⚡ Aether (WARP واقعی)", "هسته مستقل و مستقیم کلودفلر با عبور از DPI (بدون سرور شلوغ عمومی)"),
             Triple(WireGuardProfile.MODE, "🧱 WireGuard (پروفایل شخصی)", "فایل .conf خودتان را وارد کنید و مستقیم وصل شوید"),
+            Triple(PublicWireGuardEngine.MODE, "🌍 Public WireGuard", "فایل .conf یک سرور عمومی/ارائه‌دهنده را وارد کنید؛ اتصال نیازمند کلید معتبر است"),
             Triple(0, "Psiphon", "پایدار و همه‌کاره برای استفاده روزمره، وب‌گردی و اینستاگرام"),
             Triple(4, "WARP", "سرعت دانلود بالا و پینگ مناسب برای بازی‌های آنلاین"),
             Triple(1, "Argo", "ضد‌فیلتر پیشرفته برای عبور از محدودیت‌های شدید اپراتورها"),
@@ -1259,6 +1288,119 @@ class MainActivity : AppCompatActivity() {
         root.alpha = 0f
         dialog.show()
         root.animate().translationY(0f).alpha(1f).setDuration(240).setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    private fun showWarpCleanIpScanner() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(14), dp(18), dp(10))
+        }
+        val status = TextView(this).apply {
+            text = "اسکن TCP/TLS روی پورت ۴۴۳؛ دسترسی WireGuard/UDP هنگام اتصال جداگانه بررسی می‌شود."
+            textSize = 12f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(0, 0, 0, dp(10))
+        }
+        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 120
+            visibility = View.GONE
+        }
+        val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scanButton = TextView(this).apply {
+            text = "شروع اسکن IP تمیز"
+            textSize = 13.5f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            background = roundedBg(Color.parseColor("#075985"), 12, Color.parseColor("#0284C7"))
+        }
+        root.addView(status)
+        root.addView(progress, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(5)))
+        root.addView(results)
+        root.addView(scanButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(10)
+        })
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("WARP WireGuard • IP تمیز")
+            .setView(root)
+            .setNegativeButton("بستن", null)
+            .create()
+
+        val clearIp = TextView(this).apply {
+            text = "پاک‌کردن انتخاب و استفاده از endpoint اصلی"
+            textSize = 12f
+            setTextColor(Color.parseColor("#93C5FD"))
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setOnClickListener {
+                WarpWireGuardEngine.clearCleanIp(this@MainActivity)
+                refreshUiState()
+                dialog.dismiss()
+            }
+        }
+
+        fun renderResults(items: List<CleanIpResult>) {
+            results.removeAllViews()
+            items.forEach { item ->
+                val row = TextView(this).apply {
+                    val selected = WarpWireGuardEngine.cleanIp(this@MainActivity) == item.ip
+                    text = "${if (selected) "✓ " else ""}${item.ip}  •  ${item.pingMs} ms"
+                    textSize = 13f
+                    setTextColor(if (selected) Color.parseColor("#34D399") else Color.parseColor("#E2E8F0"))
+                    setPadding(dp(10), dp(9), dp(10), dp(9))
+                    background = roundedBg(Color.parseColor("#1B253B"), 10)
+                    setOnClickListener {
+                        if (WarpWireGuardEngine.setCleanIp(this@MainActivity, item.ip)) {
+                            refreshUiState()
+                            Toast.makeText(this@MainActivity, "IP انتخاب شد؛ اتصال بعدی آن را روی WireGuard می‌آزماید.", Toast.LENGTH_LONG).show()
+                            dialog.dismiss()
+                        }
+                    }
+                }
+                results.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(5)
+                })
+            }
+            results.addView(clearIp)
+        }
+
+        renderResults(emptyList())
+        scanButton.setOnClickListener {
+            scanButton.isEnabled = false
+            scanButton.text = "در حال اسکن..."
+            progress.visibility = View.VISIBLE
+            progress.progress = 0
+            bgExecutor.execute {
+                val found = runCatching {
+                    runBlocking {
+                        CleanIpScanner.scanMassiveTop10(totalToScan = 120) { scanned, total, foundCount, top ->
+                            if (dialog.isShowing) {
+                                status.text = "اسکن $scanned از $total • پاسخ‌های قابل‌دسترسی: $foundCount"
+                                progress.max = total
+                                progress.progress = scanned
+                                renderResults(top)
+                            }
+                        }
+                    }
+                }.getOrDefault(emptyList())
+                if (dialog.isShowing) {
+                    WarpWireGuardEngine.setCleanIpCandidates(this@MainActivity, found.map { it.ip })
+                }
+                mainHandler.post {
+                    if (isFinishing || isDestroyed || !dialog.isShowing) return@post
+                    progress.visibility = View.GONE
+                    scanButton.isEnabled = true
+                    scanButton.text = "اسکن دوباره"
+                    status.text = if (found.isEmpty()) "IP پاسخ‌گو پیدا نشد. شبکه را بررسی کنید یا از endpoint اصلی استفاده کنید."
+                    else "IPهای برتر ذخیره شدند؛ اتصال واقعی WireGuard تا ۳ IP را می‌آزماید و سپس endpoint اصلی را امتحان می‌کند."
+                    renderResults(found)
+                }
+            }
+        }
+        dialog.setOnDismissListener { CleanIpScanner.stopScan() }
+        dialog.show()
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.90).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
     private fun showModernSettingsDialog() {
@@ -3122,7 +3264,7 @@ class MainActivity : AppCompatActivity() {
             }
 
         root.addView(actionCard("📂 انتخاب فایل .conf", true) {
-            wireGuardImportLauncher.launch(arrayOf("*/*"))
+            openWireGuardProfileImport(WireGuardProfile.MODE)
         })
         root.addView(actionCard("🗑 حذف پروفایل ذخیره‌شده", configured) {
             WireGuardProfile.remove(this)

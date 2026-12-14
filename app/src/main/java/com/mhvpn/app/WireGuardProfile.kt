@@ -4,13 +4,16 @@ import android.content.Context
 import android.util.AtomicFile
 import java.io.File
 import java.io.InputStream
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** پروفایل دستی، تک‌همتا و تمام‌مسیر IPv4؛ بدون اجرای دستورهای wg-quick. */
+/** پروفایل تک‌همتای تمام‌مسیر sing-box؛ پیکربندی‌های شخصی و سرورهای عمومی جدا نگه داشته می‌شوند. */
 object WireGuardProfile {
     const val MODE = 7
+    const val PUBLIC_MODE = 10
     private const val MAX_BYTES = 16 * 1024
     private const val DEFAULT_DNS = "1.1.1.1"
 
@@ -45,7 +48,9 @@ object WireGuardProfile {
                 put("server", endpoint)
                 put("server_port", port)
                 put("system_interface", false)
-                put("local_address", JSONArray().put(address))
+                put("local_address", JSONArray().apply {
+                    address.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { put(it) }
+                })
                 put("private_key", privateKey)
                 put("peer_public_key", peerKey)
                 if (sharedKey != null) put("pre_shared_key", sharedKey)
@@ -55,23 +60,27 @@ object WireGuardProfile {
         }.toString()
     }
 
-    private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "wireguard.conf"))
+    private fun file(context: Context, mode: Int = MODE): AtomicFile {
+        require(mode == MODE || mode == PUBLIC_MODE)
+        val name = if (mode == PUBLIC_MODE) "wireguard-public.conf" else "wireguard.conf"
+        return AtomicFile(File(context.noBackupFilesDir, name))
+    }
 
-    fun isConfigured(context: Context): Boolean = file(context).getBaseFile().isFile
+    fun isConfigured(context: Context, mode: Int = MODE): Boolean = file(context, mode).getBaseFile().isFile
 
     @Synchronized
-    fun remove(context: Context) = file(context).delete()
+    fun remove(context: Context, mode: Int = MODE) = file(context, mode).delete()
 
     @Synchronized
-    fun load(context: Context): Profile? = runCatching {
-        file(context).openRead().use { parse(readBounded(it)) }
+    fun load(context: Context, mode: Int = MODE): Profile? = runCatching {
+        file(context, mode).openRead().use { parse(readBounded(it)) }
     }.getOrNull()
 
     @Synchronized
-    fun importProfile(context: Context, input: InputStream) {
+    fun importProfile(context: Context, input: InputStream, mode: Int = MODE) {
         val text = readBounded(input)
         parse(text)
-        val profileFile = file(context)
+        val profileFile = file(context, mode)
         val output = profileFile.startWrite()
         try {
             output.write(text.toByteArray(Charsets.UTF_8))
@@ -117,24 +126,51 @@ object WireGuardProfile {
         }
         val iface = sections.getValue("[Interface]")
         val peer = sections.getValue("[Peer]")
-        require(iface.keys.all { it in setOf("Address", "PrivateKey", "DNS", "MTU") })
-        require(peer.keys.all { it in setOf("Endpoint", "PublicKey", "PresharedKey", "AllowedIPs") })
-        require(peer["AllowedIPs"] == "0.0.0.0/0")
-        val address = iface.getValue("Address")
-        require('/' in address && isIpv4(address.substringBefore('/')))
-        val prefix = address.substringAfter('/').toIntOrNull()
-        require(prefix != null && prefix in 1..32)
-        val endpoint = peer.getValue("Endpoint")
-        val host = endpoint.substringBefore(':')
-        require(isIpv4(host))
-        val port = endpoint.substringAfter(':', "").toIntOrNull()?.takeIf { it in 1..65535 }
-            ?: throw IllegalArgumentException()
-        val dns = iface["DNS"] ?: DEFAULT_DNS
-        require(isIpv4(dns))
+        require(iface.keys.all { it in setOf("Address", "PrivateKey", "DNS", "MTU", "ListenPort", "Table", "FwMark") })
+        require(peer.keys.all { it in setOf("Endpoint", "PublicKey", "PresharedKey", "AllowedIPs", "PersistentKeepalive") })
+
+        val addresses = iface.getValue("Address").split(',').map { it.trim() }
+        require(addresses.isNotEmpty() && addresses.all(::isAddressCidr))
+        require(addresses.any { isIpv4(it.substringBefore('/')) })
+        val allowedIps = peer.getValue("AllowedIPs").split(',').map { it.trim() }
+        require("0.0.0.0/0" in allowedIps && allowedIps.all { it == "0.0.0.0/0" || it == "::/0" })
+
+        val (host, port) = parseEndpoint(peer.getValue("Endpoint"))
+        val dns = (iface["DNS"] ?: DEFAULT_DNS).split(',').map { it.trim() }.firstOrNull(::isIpLiteral)
+            ?: throw IllegalArgumentException("DNS address is invalid")
         val mtu = iface["MTU"]?.let { it.toIntOrNull()?.takeIf { value -> value in 1280..1500 } ?: throw IllegalArgumentException() }
             ?: 1408
-        return Profile(address, key(iface.getValue("PrivateKey")), key(peer.getValue("PublicKey")),
-            peer["PresharedKey"]?.let(::key), host, port, dns, mtu)
+
+        return Profile(
+            addresses.joinToString(", "),
+            key(iface.getValue("PrivateKey")),
+            key(peer.getValue("PublicKey")),
+            peer["PresharedKey"]?.let(::key),
+            host,
+            port,
+            dns,
+            mtu
+        )
+    }
+
+    private fun parseEndpoint(value: String): Pair<String, Int> {
+        val endpoint = value.trim()
+        val host: String
+        val portText: String
+        if (endpoint.startsWith('[')) {
+            val closingBracket = endpoint.indexOf(']')
+            require(closingBracket > 1 && endpoint.getOrNull(closingBracket + 1) == ':')
+            host = endpoint.substring(1, closingBracket)
+            portText = endpoint.substring(closingBracket + 2)
+        } else {
+            val separator = endpoint.lastIndexOf(':')
+            require(separator > 0 && endpoint.indexOf(':') == separator)
+            host = endpoint.substring(0, separator)
+            portText = endpoint.substring(separator + 1)
+        }
+        require(isIpLiteral(host) || isHostname(host))
+        val port = portText.toIntOrNull()?.takeIf { it in 1..65535 } ?: throw IllegalArgumentException()
+        return host to port
     }
 
     private fun key(value: String): String {
@@ -143,11 +179,36 @@ object WireGuardProfile {
         return Base64.getEncoder().encodeToString(decoded)
     }
 
+    private fun isAddressCidr(value: String): Boolean {
+        val parts = value.split('/')
+        if (parts.size != 2) return false
+        val prefix = parts[1].toIntOrNull() ?: return false
+        return when {
+            isIpv4(parts[0]) -> prefix in 1..32
+            isIpv6(parts[0]) -> prefix in 1..128
+            else -> false
+        }
+    }
+
+    private fun isIpLiteral(value: String): Boolean = isIpv4(value) || isIpv6(value)
+
     private fun isIpv4(value: String): Boolean {
         val parts = value.split('.')
         return parts.size == 4 && parts.all {
             it.length in 1..3 && (it.length == 1 || !it.startsWith('0')) &&
                 it.all { digit -> digit in '0'..'9' } && it.toInt() <= 255
+        }
+    }
+
+    private fun isIpv6(value: String): Boolean = value.contains(':') && runCatching {
+        InetAddress.getByName(value) is Inet6Address
+    }.getOrDefault(false)
+
+    private fun isHostname(value: String): Boolean {
+        val hostname = value.removeSuffix(".")
+        return hostname.length in 1..253 && hostname.split('.').all { label ->
+            label.length in 1..63 && label.first().isLetterOrDigit() && label.last().isLetterOrDigit() &&
+                label.all { it.isLetterOrDigit() || it == '-' }
         }
     }
 }
