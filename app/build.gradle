@@ -3,6 +3,14 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+def releaseKeystore = file('mhvpn-release.keystore')
+if (!releaseKeystore.exists()) releaseKeystore = file('../local-signing-keys/mhvpn-release.keystore')
+def releaseStorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+def releaseKeyAlias = System.getenv('ANDROID_KEY_ALIAS')
+def releaseKeyPassword = System.getenv('ANDROID_KEY_PASSWORD')
+def hasReleaseSigning = releaseKeystore.exists() &&
+    [releaseStorePassword, releaseKeyAlias, releaseKeyPassword].every { it != null && !it.trim().isEmpty() }
+
 android {
     namespace 'com.mhvpn.app'
     compileSdk 34
@@ -21,12 +29,11 @@ android {
 
     signingConfigs {
         release {
-            def ksFile = file('mhvpn-release.keystore')
-            if (ksFile.exists()) {
-                storeFile ksFile
-                storePassword "mhvpn2026release"
-                keyAlias "mhvpn"
-                keyPassword "mhvpn2026release"
+            if (hasReleaseSigning) {
+                storeFile releaseKeystore
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
             }
         }
     }
@@ -35,7 +42,7 @@ android {
         release {
             minifyEnabled false
             shrinkResources false
-            signingConfig file('mhvpn-release.keystore').exists() ? signingConfigs.release : signingConfigs.debug
+            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         debug {

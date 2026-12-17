@@ -34,12 +34,24 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Verify existing release signing key
+      - name: Prepare release signing key from GitHub Secrets
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          test -s app/mhvpn-release.keystore || {
-            echo "::error::Release keystore is missing; refusing to generate or push a new signing key automatically."
-            exit 1
-          }
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing required GitHub Actions secret: $name"
+              exit 1
+            fi
+          done
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/mhvpn-release.keystore
+          test -s app/mhvpn-release.keystore
+          chmod 600 app/mhvpn-release.keystore
 
       - name: Generate Modern Rounded App Icon & Keep Custom Lion-Sun Flag
         run: |
@@ -231,6 +243,10 @@ jobs:
                  "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libtunnelbear.so"
 
       - name: Build Release APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle assembleRelease --stacktrace
 
       - name: Verify required engine cores are packaged

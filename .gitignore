@@ -1,0 +1,3 @@
+# Release signing material
+/app/*.keystore
+/local-signing-keys/
