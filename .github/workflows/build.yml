@@ -17,6 +17,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -34,24 +36,39 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Prepare release signing key from GitHub Secrets
+      - name: Restore existing release signing key
         shell: bash
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            if [[ -z "${!name:-}" ]]; then
-              echo "::error::Missing required GitHub Actions secret: $name"
-              exit 1
+          key_commit=""
+          while IFS= read -r commit; do
+            if git cat-file -e "${commit}:app/mhvpn-release.keystore" 2>/dev/null; then
+              key_commit="$commit"
+              break
             fi
-          done
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/mhvpn-release.keystore
+          done < <(git log --all --format=%H -- app/mhvpn-release.keystore)
+          if [[ -z "$key_commit" ]]; then
+            echo "::error::Could not find the existing release key in repository history."
+            exit 1
+          fi
+          git show "${key_commit}:app/mhvpn-release.keystore" > app/mhvpn-release.keystore
+          old_gradle="$(git show "${key_commit}:app/build.gradle")"
+          store_password="$(printf '%s\n' "$old_gradle" | sed -n 's/.*storePassword "\([^"]*\)".*/\1/p' | head -n 1)"
+          key_alias="$(printf '%s\n' "$old_gradle" | sed -n 's/.*keyAlias "\([^"]*\)".*/\1/p' | head -n 1)"
+          key_password="$(printf '%s\n' "$old_gradle" | sed -n 's/.*keyPassword "\([^"]*\)".*/\1/p' | head -n 1)"
+          if [[ -z "$store_password" || -z "$key_alias" || -z "$key_password" ]]; then
+            echo "::error::Could not find release signing credentials alongside the historical key."
+            exit 1
+          fi
+          echo "::add-mask::$store_password"
+          echo "::add-mask::$key_alias"
+          echo "::add-mask::$key_password"
+          {
+            printf 'ANDROID_KEYSTORE_PASSWORD=%s\n' "$store_password"
+            printf 'ANDROID_KEY_ALIAS=%s\n' "$key_alias"
+            printf 'ANDROID_KEY_PASSWORD=%s\n' "$key_password"
+          } >> "$GITHUB_ENV"
           test -s app/mhvpn-release.keystore
-          chmod 600 app/mhvpn-release.keystore
 
       - name: Generate Modern Rounded App Icon & Keep Custom Lion-Sun Flag
         run: |
@@ -243,10 +260,6 @@ jobs:
                  "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libtunnelbear.so"
 
       - name: Build Release APK
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle assembleRelease --stacktrace
 
       - name: Verify required engine cores are packaged
