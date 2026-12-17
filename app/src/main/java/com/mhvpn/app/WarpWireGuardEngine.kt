@@ -33,7 +33,7 @@ object WarpWireGuardEngine {
     private const val API_URL = "https://api.cloudflareclient.com/v0a2158/reg"
     private const val DEFAULT_ENDPOINT = "engage.cloudflareclient.com"
     private const val DEFAULT_PORT = 2408
-    private const val MTU = 1280
+    const val MTU = 1280
     private const val DNS = "1.1.1.1"
 
     private fun prefs(context: Context) =
@@ -201,6 +201,58 @@ object WarpWireGuardEngine {
                 put("mtu", MTU)
             }))
             put("route", JSONObject().put("final", "warp-wg"))
+        }.toString()
+    }
+
+    /** Runs real data-plane probes against several clean IPs in one sing-box process. */
+    fun buildProbeConfig(context: Context, socksPorts: List<Int>, endpointOverrides: List<String?>): String? {
+        if (socksPorts.size < 2 || socksPorts.size != endpointOverrides.size || socksPorts.size > 4) return null
+        if (socksPorts.any { it !in 1..65535 } || endpointOverrides.any { it != null && !isIpv4(it) }) return null
+
+        val p = prefs(context)
+        val privateKey = p.getString(KEY_PRIVATE, "").orEmpty()
+        val peerPublic = p.getString(KEY_PUBLIC, "").orEmpty()
+        val v4 = p.getString(KEY_CLIENT_V4, "").orEmpty()
+        val v6 = p.getString(KEY_CLIENT_V6, "").orEmpty()
+        if (privateKey.isBlank() || peerPublic.isBlank() || v4.isBlank()) return null
+
+        val addresses = JSONArray().put(v4).apply { if (v6.isNotBlank()) put(v6) }
+        val reserved = p.getString(KEY_RESERVED, "").orEmpty()
+        val port = p.getInt(KEY_ENDPOINT_PORT, DEFAULT_PORT).takeIf { it in 1..65535 } ?: DEFAULT_PORT
+        val inbounds = JSONArray()
+        val outbounds = JSONArray()
+        val rules = JSONArray()
+        endpointOverrides.forEachIndexed { index, endpointOverride ->
+            val inboundTag = "warp-probe-in-$index"
+            val outboundTag = "warp-probe-out-$index"
+            inbounds.put(JSONObject().apply {
+                put("type", "socks")
+                put("tag", inboundTag)
+                put("listen", "127.0.0.1")
+                put("listen_port", socksPorts[index])
+            })
+            outbounds.put(JSONObject().apply {
+                put("type", "wireguard")
+                put("tag", outboundTag)
+                put("server", endpointOverride ?: endpoint(context))
+                put("server_port", port)
+                put("system_interface", false)
+                put("local_address", JSONArray(addresses.toString()))
+                put("private_key", privateKey)
+                put("peer_public_key", peerPublic)
+                runCatching { JSONArray(reserved) }.getOrNull()?.let { put("reserved", it) }
+                put("mtu", MTU)
+            })
+            rules.put(JSONObject().apply {
+                put("inbound", JSONArray().put(inboundTag))
+                put("outbound", outboundTag)
+            })
+        }
+        return JSONObject().apply {
+            put("log", JSONObject().put("level", "warn").put("timestamp", false))
+            put("inbounds", inbounds)
+            put("outbounds", outbounds)
+            put("route", JSONObject().put("rules", rules).put("final", "warp-probe-out-0"))
         }.toString()
     }
 

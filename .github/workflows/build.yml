@@ -34,24 +34,12 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Ensure Permanent Release Keystore
+      - name: Verify existing release signing key
         run: |
-          if [ ! -f app/mhvpn-release.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore app/mhvpn-release.keystore \
-              -alias mhvpn \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -storepass mhvpn2026release \
-              -keypass mhvpn2026release \
-              -dname "CN=MH VPN, OU=Mobile, O=MHVPN, L=Tehran, S=Tehran, C=IR"
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -f app/mhvpn-release.keystore
-            git commit -m "chore: add permanent release keystore for consistent APK updates" || true
-            git push || true
-          fi
+          test -s app/mhvpn-release.keystore || {
+            echo "::error::Release keystore is missing; refusing to generate or push a new signing key automatically."
+            exit 1
+          }
 
       - name: Generate Modern Rounded App Icon & Keep Custom Lion-Sun Flag
         run: |
@@ -237,7 +225,10 @@ jobs:
             go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libtunnelbear.so" .
           chmod 0755 "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libtunnelbear.so" \
                       "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libtunnelbear.so"
-          ls -lh app/src/main/jniLibs/arm64-v8a/libtunnelbear.so
+          test -s "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libtunnelbear.so"
+          test -s "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libtunnelbear.so"
+          ls -lh "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libtunnelbear.so" \
+                 "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libtunnelbear.so"
 
       - name: Build Release APK
         run: gradle assembleRelease --stacktrace

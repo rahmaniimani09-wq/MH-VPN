@@ -5,6 +5,9 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
 import java.net.URL
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.nio.charset.StandardCharsets
 
 /**
  * اندازه‌گیری زمان برقراری اتصال TCP از داخل SOCKS تونل.
@@ -13,6 +16,44 @@ import java.net.URL
 object TunnelProbe {
 
     private val TARGETS = listOf("1.1.1.1", "8.8.8.8", "9.9.9.9")
+
+    /** Verifies an actual request through SOCKS without relying on DNS or a TCP port-open scan. */
+    fun measureHttpRtt(socksPort: Int, samples: Int = 2, timeoutMs: Long = 1500L): Long {
+        if (socksPort <= 0 || samples <= 0) return -1L
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort))
+        val values = ArrayList<Long>(samples)
+        repeat(samples) {
+            try {
+                Socket(proxy).use { socket ->
+                    val start = System.nanoTime()
+                    socket.connect(InetSocketAddress("1.1.1.1", 80), timeoutMs.toInt().coerceAtLeast(1))
+                    socket.soTimeout = timeoutMs.toInt().coerceAtLeast(1)
+                    socket.getOutputStream().apply {
+                        write(("GET /generate_204 HTTP/1.1\r\n" +
+                            "Host: cp.cloudflare.com\r\n" +
+                            "Connection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
+                        flush()
+                    }
+                    val status = BufferedReader(InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII)).readLine()
+                    val code = status?.split(' ')?.getOrNull(1)?.toIntOrNull()
+                    if (code != null && code in 200..399) {
+                        values.add(((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L))
+                    }
+                }
+            } catch (_: Throwable) { }
+        }
+        if (values.isEmpty()) return -1L
+        val sorted = values.sorted()
+        val middle = sorted.size / 2
+        return if (sorted.size % 2 == 0) {
+            ((sorted[middle - 1].toDouble() + sorted[middle].toDouble()) / 2.0).toLong()
+        } else sorted[middle]
+    }
+
+    /** Prefer a real HTTP probe; retain the TCP-through-SOCKS fallback for restricted probe hosts. */
+    fun measureVerifiedRtt(socksPort: Int, samples: Int = 2, timeoutMs: Long = 1500L): Long =
+        measureHttpRtt(socksPort, samples, timeoutMs).takeIf { it > 0L }
+            ?: measureRtt(socksPort, samples = 1, timeoutMs = timeoutMs)
 
     fun measureRtt(socksPort: Int, samples: Int = 5, timeoutMs: Long = 1800L): Long {
         if (socksPort <= 0 || samples <= 0) return -1L

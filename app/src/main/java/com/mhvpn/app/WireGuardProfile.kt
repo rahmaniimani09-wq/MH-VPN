@@ -23,11 +23,11 @@ object WireGuardProfile {
         private val peerKey: String,
         private val sharedKey: String?,
         val endpoint: String,
-        private val port: Int,
+        val endpointPort: Int,
         val dns: String,
-        private val mtu: Int
+        val mtu: Int
     ) {
-        fun buildConfig(socksPort: Int): String = JSONObject().apply {
+        fun buildConfig(socksPort: Int, endpointOverride: String? = null): String = JSONObject().apply {
             put("log", JSONObject().put("level", "warn").put("timestamp", false))
             put("dns", JSONObject().apply {
                 put("servers", JSONArray().put(JSONObject().apply {
@@ -45,12 +45,10 @@ object WireGuardProfile {
             put("outbounds", JSONArray().put(JSONObject().apply {
                 put("type", "wireguard")
                 put("tag", "private-wg")
-                put("server", endpoint)
-                put("server_port", port)
+                put("server", endpointOverride?.takeIf { WireGuardProfile.isIpLiteral(it) } ?: endpoint)
+                put("server_port", endpointPort)
                 put("system_interface", false)
-                put("local_address", JSONArray().apply {
-                    address.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { put(it) }
-                })
+                put("local_address", localAddresses())
                 put("private_key", privateKey)
                 put("peer_public_key", peerKey)
                 if (sharedKey != null) put("pre_shared_key", sharedKey)
@@ -58,6 +56,55 @@ object WireGuardProfile {
             }))
             put("route", JSONObject().put("final", "private-wg"))
         }.toString()
+
+        /** Multiple isolated WireGuard outbounds let the same profile be measured concurrently. */
+        fun buildProbeConfig(socksPorts: List<Int>, endpoints: List<String>): String? {
+            if (socksPorts.size < 2 || socksPorts.size != endpoints.size || endpoints.size > 4) return null
+            if (socksPorts.any { it !in 1..65535 } || endpoints.any { !WireGuardProfile.isIpLiteral(it) }) return null
+
+            val inbounds = JSONArray()
+            val outbounds = JSONArray()
+            val rules = JSONArray()
+            endpoints.forEachIndexed { index, server ->
+                val inboundTag = "wg-probe-in-$index"
+                val outboundTag = "wg-probe-out-$index"
+                inbounds.put(JSONObject().apply {
+                    put("type", "socks")
+                    put("tag", inboundTag)
+                    put("listen", "127.0.0.1")
+                    put("listen_port", socksPorts[index])
+                })
+                outbounds.put(JSONObject().apply {
+                    put("type", "wireguard")
+                    put("tag", outboundTag)
+                    put("server", server)
+                    put("server_port", endpointPort)
+                    put("system_interface", false)
+                    put("local_address", localAddresses())
+                    put("private_key", privateKey)
+                    put("peer_public_key", peerKey)
+                    if (sharedKey != null) put("pre_shared_key", sharedKey)
+                    put("mtu", mtu)
+                })
+                rules.put(JSONObject().apply {
+                    put("inbound", JSONArray().put(inboundTag))
+                    put("outbound", outboundTag)
+                })
+            }
+            return JSONObject().apply {
+                put("log", JSONObject().put("level", "warn").put("timestamp", false))
+                put("inbounds", inbounds)
+                put("outbounds", outbounds)
+                put("route", JSONObject().put("rules", rules).put("final", "wg-probe-out-0"))
+            }.toString()
+        }
+
+        fun formatEndpoint(host: String): String =
+            if (host.contains(':')) "[$host]:$endpointPort" else "$host:$endpointPort"
+
+        private fun localAddresses() = JSONArray().apply {
+            address.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { put(it) }
+        }
     }
 
     private fun file(context: Context, mode: Int = MODE): AtomicFile {
@@ -139,7 +186,7 @@ object WireGuardProfile {
         val dns = (iface["DNS"] ?: DEFAULT_DNS).split(',').map { it.trim() }.firstOrNull(::isIpLiteral)
             ?: throw IllegalArgumentException("DNS address is invalid")
         val mtu = iface["MTU"]?.let { it.toIntOrNull()?.takeIf { value -> value in 1280..1500 } ?: throw IllegalArgumentException() }
-            ?: 1408
+            ?: 1420
 
         return Profile(
             addresses.joinToString(", "),
