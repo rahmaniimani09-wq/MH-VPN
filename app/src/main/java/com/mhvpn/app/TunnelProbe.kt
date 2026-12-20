@@ -50,6 +50,35 @@ object TunnelProbe {
         } else sorted[middle]
     }
 
+    /** Returns Cloudflare Trace's WARP state through the given SOCKS tunnel, or null if unavailable. */
+    fun fetchCloudflareWarpStatus(socksPort: Int, timeoutMs: Int = 4000): String? {
+        if (socksPort <= 0) return null
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort))
+        val connection = try {
+            (URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy) as HttpURLConnection).apply {
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                useCaches = false
+            }
+        } catch (_: Throwable) {
+            return null
+        }
+        return try {
+            if (connection.responseCode !in 200..299) return null
+            connection.inputStream.bufferedReader().use { reader ->
+                reader.lineSequence()
+                    .firstOrNull { it.startsWith("warp=") }
+                    ?.substringAfter("warp=")
+                    ?.trim()
+                    ?.lowercase()
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     /** Prefer a real HTTP probe; retain the TCP-through-SOCKS fallback for restricted probe hosts. */
     fun measureVerifiedRtt(socksPort: Int, samples: Int = 2, timeoutMs: Long = 1500L): Long =
         measureHttpRtt(socksPort, samples, timeoutMs).takeIf { it > 0L }

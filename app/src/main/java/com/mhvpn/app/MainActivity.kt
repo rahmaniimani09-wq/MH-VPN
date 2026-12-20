@@ -73,7 +73,7 @@ import java.util.concurrent.atomic.AtomicReference
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        private const val APP_VERSION = "2.1.3"
+        private const val APP_VERSION = "2.1.4"
         private const val TELEGRAM_URL = "https://t.me/mhvpn_official"
         private const val GITHUB_LATEST_API = "https://api.github.com/repos/rahmaniimani09-wq/MH-VPN/releases/latest"
         private const val GITHUB_RELEASES_URL = "https://github.com/rahmaniimani09-wq/MH-VPN/releases"
@@ -1196,11 +1196,9 @@ class MainActivity : AppCompatActivity() {
 
         val engines = listOf(
             Triple(5, "🦊 Firefox VPN", "تونل اختصاصی موزیلا • نیاز به ورود به حساب Firefox"),
-            Triple(TunnelBearEngine.MODE, "🐻 TunnelBear", "ورود با ایمیل و رمز حساب TunnelBear • سرورهای ۱۲ کشور"),
+            Triple(TunnelBearEngine.MODE, "🐻 اختصاصی", "تونل OpenVPN با حساب TunnelBear • سرورهای ۱۲ کشور"),
             Triple(WarpWireGuardEngine.MODE, "🌐 WARP over WireGuard", "ثبت دستگاه کلودفلر • اسکن و آزمون خودکار IPهای تمیز"),
             Triple(6, "⚡ Aether (WARP واقعی)", "هسته مستقل و مستقیم کلودفلر با عبور از DPI (بدون سرور شلوغ عمومی)"),
-            Triple(WireGuardProfile.MODE, "🧱 WireGuard (پروفایل شخصی)", "فایل .conf خودتان را وارد کنید و مستقیم وصل شوید"),
-            Triple(PublicWireGuardEngine.MODE, "🌍 Public WireGuard", "فایل .conf یک سرور عمومی/ارائه‌دهنده را وارد کنید؛ اتصال نیازمند کلید معتبر است"),
             Triple(0, "Psiphon", "پایدار و همه‌کاره برای استفاده روزمره، وب‌گردی و اینستاگرام"),
             Triple(4, "WARP", "سرعت دانلود بالا و پینگ مناسب برای بازی‌های آنلاین"),
             Triple(1, "Argo", "ضد‌فیلتر پیشرفته برای عبور از محدودیت‌های شدید اپراتورها"),

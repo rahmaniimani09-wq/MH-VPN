@@ -78,7 +78,12 @@ object NetworkSmartAnalyzer {
 
     fun getSavedEngineMode(context: Context): Int {
         val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return p.getInt(KEY_ENGINE_MODE, 0).coerceIn(0, PublicWireGuardEngine.MODE)
+        val mode = p.getInt(KEY_ENGINE_MODE, 0).coerceIn(0, PublicWireGuardEngine.MODE)
+        if (mode == WireGuardProfile.MODE || mode == WireGuardProfile.PUBLIC_MODE) {
+            p.edit().putInt(KEY_ENGINE_MODE, 0).apply()
+            return 0
+        }
+        return mode
     }
 
     fun setSavedEngineMode(context: Context, mode: Int) {
@@ -95,7 +100,7 @@ object NetworkSmartAnalyzer {
         5 -> "Firefox VPN"
         6 -> "Aether (WARP)"
         WireGuardProfile.MODE -> "WireGuard"
-        TunnelBearEngine.MODE -> "TunnelBear"
+        TunnelBearEngine.MODE -> "اختصاصی"
         WarpWireGuardEngine.MODE -> "WARP WireGuard"
         PublicWireGuardEngine.MODE -> "Public WireGuard"
         else -> "Psiphon"

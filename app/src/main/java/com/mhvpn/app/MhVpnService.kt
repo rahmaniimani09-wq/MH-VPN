@@ -106,6 +106,7 @@ class MhVpnService : VpnService() {
     /** پمپ بسته‌های خام برای موتورهایی که خودشان پروتکل IP را حمل می‌کنند (OpenVPN). */
     @Volatile private var rawPumpRunning = AtomicBoolean(false)
     @Volatile private var rawBridge: java.net.Socket? = null
+    @Volatile private var rawPumpRecoveryAttempts = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -137,6 +138,7 @@ class MhVpnService : VpnService() {
                     notifyUi()
                     return START_STICKY
                 }
+                rawPumpRecoveryAttempts = 0
                 workerExecutor.execute {
                     connectInternal(forceNextServer = false)
                 }
@@ -379,15 +381,20 @@ class MhVpnService : VpnService() {
             val endpoint = labels[index]
             appendLog(if (endpointOverride != null) "🔎 اتصال نهایی WARP روی IP برتر $endpoint..." else "🌐 آزمون endpoint اصلی WARP...")
             if (SingBoxEngine.start(this, config, socksPort, sensitiveConfig = true)) {
-                val ping = TunnelProbe.measureVerifiedRtt(socksPort, samples = 1, timeoutMs = 1800L)
-                if (ping > 0 && !FreeOfficialCores.isAborted) {
+                val warpStatus = TunnelProbe.fetchCloudflareWarpStatus(socksPort, timeoutMs = 5000)
+                if (warpStatus in setOf("on", "plus") && !FreeOfficialCores.isAborted) {
                     activeWarpEndpoint = endpoint
-                    appendLog("✓ تونل WARP WireGuard پاسخ‌گو است (${ping}ms)")
+                    appendLog("✓ خروجی Cloudflare WARP تأیید شد (warp=$warpStatus)")
                     return socksPort
+                }
+                if (warpStatus == null) {
+                    appendLog("⚠ Cloudflare Trace پاسخ معتبر نداد؛ اتصال WARP تأیید نشد.")
+                } else {
+                    appendLog("⚠ Cloudflare Trace وضعیت warp=$warpStatus را گزارش کرد؛ این endpoint WARP فعال نیست.")
                 }
             }
             SingBoxEngine.stop()
-            appendLog("⚠ تونل این endpoint پاسخ نداد؛ گزینهٔ بعدی آزمایش می‌شود.")
+            appendLog("⚠ تونل این endpoint تأیید نشد؛ گزینهٔ بعدی آزمایش می‌شود.")
         }
         appendLog("✕ تونل WARP WireGuard برقرار نشد؛ دسترسی UDP شبکه را بررسی کنید.")
         return -1
@@ -575,6 +582,7 @@ class MhVpnService : VpnService() {
             Thread({
                 val buf = ByteArray(RAW_PACKET_SIZE)
                 val header = ByteArray(2)
+                var failure = "ورودی رابط TUN بسته شد"
                 try {
                     while (rawPumpRunning.get()) {
                         val n = input.read(buf)
@@ -586,9 +594,10 @@ class MhVpnService : VpnService() {
                         out.write(buf, 0, n)
                         out.flush()
                     }
-                } catch (_: Throwable) {
+                } catch (e: Throwable) {
+                    failure = "ارسال بسته به هسته ناموفق بود: ${e.message ?: e.javaClass.simpleName}"
                 } finally {
-                    onRawPumpBroken()
+                    if (rawPumpRunning.get()) onRawPumpBroken(failure)
                 }
             }, "mh-raw-up").apply { isDaemon = true }.start()
 
@@ -596,41 +605,56 @@ class MhVpnService : VpnService() {
             Thread({
                 val buf = ByteArray(RAW_PACKET_SIZE)
                 val header = ByteArray(2)
+                var failure = "پل هستهٔ OpenVPN بسته شد"
                 try {
                     val stream = java.io.DataInputStream(socket.getInputStream().buffered())
                     while (rawPumpRunning.get()) {
                         stream.readFully(header)
                         val len = ((header[0].toInt() and 0xFF) shl 8) or (header[1].toInt() and 0xFF)
-                        if (len <= 0 || len > buf.size) break
+                        if (len <= 0 || len > buf.size) {
+                            failure = "هسته بستهٔ نامعتبر فرستاد (طول $len)"
+                            break
+                        }
                         stream.readFully(buf, 0, len)
                         output.write(buf, 0, len)
                         output.flush()
                     }
-                } catch (_: Throwable) {
+                } catch (e: Throwable) {
+                    failure = "دریافت بسته از هسته ناموفق بود: ${e.message ?: e.javaClass.simpleName}"
                 } finally {
-                    onRawPumpBroken()
+                    if (rawPumpRunning.get()) onRawPumpBroken(failure)
                 }
             }, "mh-raw-down").apply { isDaemon = true }.start()
 
             true
         } catch (e: Throwable) {
-            appendLog("✕ خطای تونل TunnelBear: ${e.message}")
+            val coreError = TunnelBearEngine.lastError.takeIf { it.isNotBlank() }
+            val reason = coreError ?: (e.message ?: e.javaClass.simpleName)
+            appendLog("✕ خطای تونل TunnelBear: $reason")
             stopTun2Socks()
             false
         }
     }
 
-    /** اگر یکی از دو مسیر پمپ بسته شود، تونل قطع تلقی می‌شود. */
-    private fun onRawPumpBroken() {
+    /** اگر یکی از دو مسیر پمپ بسته شود، علت ثبت و حداکثر یک بار اتصال بازیابی می‌شود. */
+    private fun onRawPumpBroken(reason: String) {
         if (!rawPumpRunning.compareAndSet(true, false)) return
         runCatching { rawBridge?.close() }
         rawBridge = null
         if (currentState == STATE_CONNECTED) {
-            appendLog("⚠ مسیر تونل TunnelBear بسته شد؛ تلاش برای اتصال دوباره...")
-            workerExecutor.execute {
-                if (currentState == STATE_CONNECTED) {
-                    disconnectInternal(stopSelfAfter = false)
-                    connectInternal(forceNextServer = false)
+            if (rawPumpRecoveryAttempts < 1) {
+                rawPumpRecoveryAttempts++
+                appendLog("⚠ مسیر تونل اختصاصی بسته شد ($reason)؛ یک بار اتصال دوباره آزمایش می‌شود...")
+                workerExecutor.execute {
+                    if (currentState == STATE_CONNECTED) {
+                        disconnectInternal(stopSelfAfter = false)
+                        connectInternal(forceNextServer = false)
+                    }
+                }
+            } else {
+                appendLog("✕ مسیر تونل اختصاصی دوباره بسته شد ($reason)؛ اتصال خودکار متوقف شد. گزارش هسته را بررسی کنید و دستی دوباره وصل شوید.")
+                workerExecutor.execute {
+                    if (currentState == STATE_CONNECTED) disconnectInternal(stopSelfAfter = true)
                 }
             }
         }

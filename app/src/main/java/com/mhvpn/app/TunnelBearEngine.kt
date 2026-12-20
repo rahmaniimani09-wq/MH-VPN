@@ -6,7 +6,10 @@ import android.util.Log
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * موتور OpenVPN برای حساب TunnelBear.
@@ -175,6 +178,7 @@ object TunnelBearEngine {
             activeWorkDir = dir
             val config = writeConfig(context)
             stopping = false
+            lastError = ""
             val pb = ProcessBuilder(
                 bin.absolutePath,
                 "-config", config.absolutePath,
@@ -204,24 +208,89 @@ object TunnelBearEngine {
         }
     }
 
-    /** خطوط خروجی هسته را می‌خواند تا خط `[ready]` دیده شود. */
+    /** خروجی هسته را پیوسته تخلیه می‌کند تا خطای پل بعد از آماده‌شدن هم ثبت شود. */
     @Suppress("UNUSED_PARAMETER")
     private fun awaitReady(p: Process, port: Int, onLog: (String) -> Unit): Boolean {
-        val deadline = System.currentTimeMillis() + 55_000L
-        val reader = p.inputStream.bufferedReader()
-        while (System.currentTimeMillis() < deadline && !stopping) {
-            val line = runCatching { reader.readLine() }.getOrNull() ?: return false
-            val trimmed = line.trim()
-            when {
-                trimmed.startsWith(READY_PREFIX) -> return true
-                trimmed.startsWith("[error]") -> {
-                    onLog("✕ ${trimmed.removePrefix("[error]").trim()}")
-                    return false
+        val ready = AtomicBoolean(false)
+        val result = AtomicReference<Boolean?>(null)
+        val completed = CountDownLatch(1)
+        Thread({
+            try {
+                p.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        val trimmed = line.trim()
+                        when {
+                            trimmed.startsWith(READY_PREFIX) -> {
+                                if (ready.compareAndSet(false, true)) {
+                                    result.set(true)
+                                    completed.countDown()
+                                }
+                            }
+                            trimmed.startsWith("[error]") -> {
+                                val message = trimmed.removePrefix("[error]").trim()
+                                lastError = message
+                                onLog("✕ $message")
+                                if (result.compareAndSet(null, false)) completed.countDown()
+                            }
+                            trimmed.startsWith("[status]") ->
+                                onLog("⏳ ${trimmed.removePrefix("[status]").trim()}")
+                        }
+                    }
                 }
-                trimmed.startsWith("[status]") -> onLog("⏳ ${trimmed.removePrefix("[status]").trim()}")
+            } catch (e: Throwable) {
+                if (!ready.get() && result.compareAndSet(null, false)) {
+                    val message = "خواندن گزارش هسته ناموفق بود: ${e.message ?: e.javaClass.simpleName}"
+                    lastError = message
+                    onLog("✕ $message")
+                    completed.countDown()
+                }
+            } finally {
+                if (!ready.get() && result.get() == null) {
+                    val exitCode = runCatching { p.exitValue() }.getOrNull()
+                    val message = if (exitCode != null) {
+                        "هستهٔ TunnelBear پیش از آماده‌شدن متوقف شد (کد $exitCode)."
+                    } else {
+                        "هستهٔ TunnelBear پیش از آماده‌شدن متوقف شد."
+                    }
+                    lastError = message
+                    onLog("✕ $message")
+                    result.compareAndSet(null, false)
+                    completed.countDown()
+                } else if (ready.get() && !stopping && proc === p) {
+                    val exitCode = runCatching { p.exitValue() }.getOrNull()
+                    if (exitCode != null) {
+                        val message = "هستهٔ TunnelBear پس از آماده‌شدن متوقف شد (کد $exitCode)."
+                        lastError = message
+                        onLog("✕ $message")
+                    }
+                }
             }
+        }, "mh-tunnelbear-output").apply {
+            isDaemon = true
+            start()
         }
-        return false
+
+        val signalled = try {
+            completed.await(55, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        if (!signalled) {
+            val message = "مهلت انتظار برای آماده‌شدن هستهٔ TunnelBear تمام شد."
+            lastError = message
+            onLog("✕ $message")
+            result.set(false)
+            return false
+        }
+        if (result.get() != true) return false
+        if (!p.isAlive) {
+            val message = "هستهٔ TunnelBear بلافاصله پس از آماده‌شدن متوقف شد."
+            lastError = message
+            onLog("✕ $message")
+            return false
+        }
+        return true
     }
 
     @Volatile private var activeWorkDir: File? = null
