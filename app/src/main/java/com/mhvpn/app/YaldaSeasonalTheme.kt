@@ -50,13 +50,15 @@ class YaldaPomegranateView(context: Context) : FrameLayout(context) {
     )
 
     private var animationActive = false
-    private val frameCallback = Choreographer.FrameCallback {
-        if (!animationActive || !isShown || width <= 0 || height <= 0) {
-            stopAnimation()
-            return@FrameCallback
+    private val frameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!animationActive || !isShown || width <= 0 || height <= 0) {
+                stopAnimation()
+                return
+            }
+            updateParticles(SystemClock.uptimeMillis())
+            Choreographer.getInstance().postFrameCallback(this)
         }
-        updateParticles(SystemClock.uptimeMillis())
-        Choreographer.getInstance().postFrameCallback(frameCallback)
     }
 
     init {
