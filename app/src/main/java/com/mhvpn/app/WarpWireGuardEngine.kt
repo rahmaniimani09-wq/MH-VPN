@@ -94,6 +94,13 @@ object WarpWireGuardEngine {
     fun endpoint(context: Context): String =
         prefs(context).getString(KEY_ENDPOINT, DEFAULT_ENDPOINT).orEmpty().ifBlank { DEFAULT_ENDPOINT }
 
+    fun endpointPort(context: Context): Int =
+        prefs(context).getInt(KEY_ENDPOINT_PORT, DEFAULT_PORT).takeIf { it in 1..65535 } ?: DEFAULT_PORT
+
+    /** Cloudflare's documented WireGuard fallback ports after the registered endpoint port. */
+    fun endpointPorts(context: Context): List<Int> =
+        (listOf(endpointPort(context)) + listOf(500, 1701, 4500)).distinct()
+
     fun clear(context: Context) {
         prefs(context).edit().clear().apply()
     }
@@ -160,7 +167,12 @@ object WarpWireGuardEngine {
     }
 
     /** کانفیگ sing-box برای WireGuard؛ null یعنی استفاده از endpoint دامنه‌ای اصلی. */
-    fun buildConfig(context: Context, socksPort: Int, endpointOverride: String? = null): String? {
+    fun buildConfig(
+        context: Context,
+        socksPort: Int,
+        endpointOverride: String? = null,
+        endpointPortOverride: Int? = null
+    ): String? {
         val p = prefs(context)
         val privateKey = p.getString(KEY_PRIVATE, "").orEmpty()
         val peerPublic = p.getString(KEY_PUBLIC, "").orEmpty()
@@ -171,7 +183,7 @@ object WarpWireGuardEngine {
         val server = endpointOverride?.takeIf(::isIpv4) ?: endpoint(context)
         val localAddresses = JSONArray().put(v4).apply { if (v6.isNotBlank()) put(v6) }
         val reserved = p.getString(KEY_RESERVED, "").orEmpty()
-        val port = p.getInt(KEY_ENDPOINT_PORT, DEFAULT_PORT).takeIf { it in 1..65535 } ?: DEFAULT_PORT
+        val port = endpointPortOverride?.takeIf { it in 1..65535 } ?: endpointPort(context)
 
         return JSONObject().apply {
             put("log", JSONObject().put("level", "warn").put("timestamp", false))

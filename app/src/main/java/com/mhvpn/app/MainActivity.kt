@@ -73,7 +73,7 @@ import java.util.concurrent.atomic.AtomicReference
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        private const val APP_VERSION = "2.1.4"
+        private const val APP_VERSION = "2.1.5"
         private const val TELEGRAM_URL = "https://t.me/mhvpn_official"
         private const val GITHUB_LATEST_API = "https://api.github.com/repos/rahmaniimani09-wq/MH-VPN/releases/latest"
         private const val GITHUB_RELEASES_URL = "https://github.com/rahmaniimani09-wq/MH-VPN/releases"
@@ -88,6 +88,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var splashOverlay: LinearLayout
     private lateinit var splashStatusText: TextView
     private lateinit var splashProgress: ProgressBar
+    private var yaldaParticleView: YaldaPomegranateView? = null
+    private var yaldaThemeAtBuild = false
+    private var activityResumed = false
+    private val yaldaBoundaryRunnable = Runnable {
+        if (!activityResumed || isFinishing || isDestroyed) return@Runnable
+        if (YaldaSeasonalTheme.isActive() != yaldaThemeAtBuild) {
+            recreate()
+        } else {
+            scheduleYaldaBoundaryCheck()
+        }
+    }
 
     private lateinit var tvEngineValue: TextView
     private lateinit var tvServerValue: TextView
@@ -146,8 +157,10 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         clearLegacyPersonalData()
         supportActionBar?.hide()
-        window.statusBarColor = Color.parseColor("#0B0F1A")
-        window.navigationBarColor = Color.parseColor("#0B0F1A")
+        yaldaThemeAtBuild = YaldaSeasonalTheme.isActive()
+        val systemBarColor = if (yaldaThemeAtBuild) Color.parseColor("#260C17") else Color.parseColor("#0B0F1A")
+        window.statusBarColor = systemBarColor
+        window.navigationBarColor = systemBarColor
 
         requestNotificationPermissionIfNeeded()
         setContentView(buildRootLayout())
@@ -170,14 +183,34 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
+        if (YaldaSeasonalTheme.isActive() != yaldaThemeAtBuild) {
+            recreate()
+            return
+        }
+        scheduleYaldaBoundaryCheck()
         refreshUiState()
     }
 
+    override fun onPause() {
+        activityResumed = false
+        mainHandler.removeCallbacks(yaldaBoundaryRunnable)
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        mainHandler.removeCallbacks(yaldaBoundaryRunnable)
+        yaldaParticleView?.visibility = View.GONE
         MhVpnService.stateListener = null
         MhVpnService.logListener = null
         stopPulseAnimation()
         super.onDestroy()
+    }
+
+    private fun scheduleYaldaBoundaryCheck() {
+        mainHandler.removeCallbacks(yaldaBoundaryRunnable)
+        val delay = YaldaSeasonalTheme.millisUntilNextBoundary() ?: return
+        mainHandler.postDelayed(yaldaBoundaryRunnable, delay.coerceAtLeast(1L))
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -223,6 +256,18 @@ class MainActivity : AppCompatActivity() {
         drawerLayout.addView(buildNavigationDrawer())
         rootFrame.addView(drawerLayout)
 
+        val pomegranateView = YaldaPomegranateView(this).apply {
+            visibility = if (YaldaSeasonalTheme.isActive()) View.VISIBLE else View.GONE
+        }
+        yaldaParticleView = pomegranateView
+        rootFrame.addView(
+            pomegranateView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
         splashOverlay = buildSplashOverlay()
         rootFrame.addView(splashOverlay)
 
@@ -230,6 +275,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildSplashOverlay(): LinearLayout {
+        val yaldaTheme = YaldaSeasonalTheme.isActive()
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -240,7 +286,11 @@ class MainActivity : AppCompatActivity() {
             )
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#0B0F1A"), Color.parseColor("#171333"), Color.parseColor("#0B0F1A"))
+                if (yaldaTheme) intArrayOf(
+                    Color.parseColor("#10080D"), Color.parseColor("#2A0E1A"), Color.parseColor("#130A11")
+                ) else intArrayOf(
+                    Color.parseColor("#0B0F1A"), Color.parseColor("#171333"), Color.parseColor("#0B0F1A")
+                )
             )
             isClickable = true
             isFocusable = true
@@ -249,7 +299,8 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(dp(116), dp(116)).apply { bottomMargin = dp(20) }
                 background = GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(Color.parseColor("#7C69EF"), Color.parseColor("#3B82F6"))
+                    if (yaldaTheme) intArrayOf(Color.parseColor("#A52D4B"), Color.parseColor("#5B1833"))
+                    else intArrayOf(Color.parseColor("#7C69EF"), Color.parseColor("#3B82F6"))
                 ).apply { cornerRadius = dp(30).toFloat() }
                 addView(TextView(this@MainActivity).apply {
                     text = "MH"
@@ -295,7 +346,7 @@ class MainActivity : AppCompatActivity() {
                 max = 100
                 progress = 15
                 layoutParams = LinearLayout.LayoutParams(dp(240), dp(8)).apply { bottomMargin = dp(14) }
-                progressDrawable?.setTint(Color.parseColor("#8B5CF6"))
+                progressDrawable?.setTint(if (yaldaTheme) Color.parseColor("#E9A868") else Color.parseColor("#8B5CF6"))
             }
             addView(splashProgress)
 
@@ -364,6 +415,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildMainContent(): View {
+        val yaldaTheme = YaldaSeasonalTheme.isActive()
         val scroll = ScrollView(this).apply {
             layoutParams = DrawerLayout.LayoutParams(
                 DrawerLayout.LayoutParams.MATCH_PARENT,
@@ -372,7 +424,11 @@ class MainActivity : AppCompatActivity() {
             isFillViewport = true
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
+                if (yaldaTheme) intArrayOf(
+                    Color.parseColor("#10080D"),
+                    Color.parseColor("#26101B"),
+                    Color.parseColor("#130A11")
+                ) else intArrayOf(
                     Color.parseColor("#0B0F1A"),
                     Color.parseColor("#111827"),
                     Color.parseColor("#0F172A")
@@ -441,10 +497,11 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(16), dp(14), dp(16), dp(14))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#1F3150"), Color.parseColor("#17243B"))
+                if (yaldaTheme) intArrayOf(Color.parseColor("#42172A"), Color.parseColor("#2D1220"))
+                else intArrayOf(Color.parseColor("#1F3150"), Color.parseColor("#17243B"))
             ).apply {
                 cornerRadius = dp(22).toFloat()
-                setStroke(dp(1), Color.parseColor("#3A4D70"))
+                setStroke(dp(1), if (yaldaTheme) Color.parseColor("#794054") else Color.parseColor("#3A4D70"))
             }
             elevation = dp(3).toFloat()
             layoutParams = LinearLayout.LayoutParams(
@@ -480,9 +537,13 @@ class MainActivity : AppCompatActivity() {
         engineRow.addView(TextView(this).apply {
             text = "تغییر ▾"
             textSize = 12f
-            setTextColor(Color.parseColor("#A78BFA"))
+            setTextColor(if (yaldaTheme) Color.parseColor("#F3C17E") else Color.parseColor("#A78BFA"))
             setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = roundedBg(Color.parseColor("#261F47"), 12, Color.parseColor("#6D28D9"))
+            background = roundedBg(
+                if (yaldaTheme) Color.parseColor("#532236") else Color.parseColor("#261F47"),
+                12,
+                if (yaldaTheme) Color.parseColor("#9A5268") else Color.parseColor("#6D28D9")
+            )
         })
         engineCard.addView(engineRow)
 
@@ -520,9 +581,13 @@ class MainActivity : AppCompatActivity() {
         btnSwitchServer = TextView(this).apply {
             text = "🔄 سرور بعدی"
             textSize = 12f
-            setTextColor(Color.parseColor("#38BDF8"))
+            setTextColor(if (yaldaTheme) Color.parseColor("#F2B979") else Color.parseColor("#38BDF8"))
             setPadding(dp(10), dp(5), dp(10), dp(5))
-            background = roundedBg(Color.parseColor("#0F293D"), 10, Color.parseColor("#0284C7"))
+            background = roundedBg(
+                if (yaldaTheme) Color.parseColor("#3B1B29") else Color.parseColor("#0F293D"),
+                10,
+                if (yaldaTheme) Color.parseColor("#875065") else Color.parseColor("#0284C7")
+            )
             setOnClickListener {
                 when (NetworkSmartAnalyzer.getSavedEngineMode(this@MainActivity)) {
                     5 -> showFirefoxAccountDialog()
@@ -573,10 +638,11 @@ class MainActivity : AppCompatActivity() {
             layoutParams = FrameLayout.LayoutParams(dp(176), dp(176), Gravity.CENTER)
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#5D65E9"), Color.parseColor("#2775CE"))
+                if (yaldaTheme) intArrayOf(Color.parseColor("#C13C58"), Color.parseColor("#74243D"))
+                else intArrayOf(Color.parseColor("#5D65E9"), Color.parseColor("#2775CE"))
             ).apply {
                 shape = GradientDrawable.OVAL
-                setStroke(dp(4), Color.parseColor("#B9C0FF"))
+                setStroke(dp(4), if (yaldaTheme) Color.parseColor("#F0C27A") else Color.parseColor("#B9C0FF"))
             }
             elevation = dp(12).toFloat()
             setOnClickListener {
@@ -610,10 +676,11 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(10), dp(14), dp(10), dp(14))
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#182740"), Color.parseColor("#171E34"))
+                if (yaldaTheme) intArrayOf(Color.parseColor("#321624"), Color.parseColor("#20121B"))
+                else intArrayOf(Color.parseColor("#182740"), Color.parseColor("#171E34"))
             ).apply {
                 cornerRadius = dp(20).toFloat()
-                setStroke(dp(1), Color.parseColor("#33445F"))
+                setStroke(dp(1), if (yaldaTheme) Color.parseColor("#593345") else Color.parseColor("#33445F"))
             }
             elevation = dp(2).toFloat()
             layoutParams = LinearLayout.LayoutParams(
@@ -654,10 +721,14 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(16), dp(15), dp(16), dp(15))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#282B59"), Color.parseColor("#1C2945"), Color.parseColor("#17233A"))
+                if (yaldaTheme) intArrayOf(
+                    Color.parseColor("#391827"), Color.parseColor("#28131F"), Color.parseColor("#1B1018")
+                ) else intArrayOf(
+                    Color.parseColor("#282B59"), Color.parseColor("#1C2945"), Color.parseColor("#17233A")
+                )
             ).apply {
                 cornerRadius = dp(20).toFloat()
-                setStroke(dp(1), Color.parseColor("#495783"))
+                setStroke(dp(1), if (yaldaTheme) Color.parseColor("#684052") else Color.parseColor("#495783"))
             }
             elevation = dp(3).toFloat()
             layoutParams = LinearLayout.LayoutParams(
@@ -677,7 +748,7 @@ class MainActivity : AppCompatActivity() {
             text = "NETWORK INTELLIGENCE"
             textSize = 9f
             letterSpacing = 0.12f
-            setTextColor(Color.parseColor("#A5B4FC"))
+            setTextColor(if (yaldaTheme) Color.parseColor("#F0B67C") else Color.parseColor("#A5B4FC"))
             typeface = Typeface.DEFAULT_BOLD
         })
         diagnosticsTitle.addView(TextView(this).apply {
@@ -693,8 +764,11 @@ class MainActivity : AppCompatActivity() {
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#D6D9FF"))
-            background = roundedBg(Color.parseColor("#373B70"), 12)
+            setTextColor(if (yaldaTheme) Color.parseColor("#FBE4BC") else Color.parseColor("#D6D9FF"))
+            background = roundedBg(
+                if (yaldaTheme) Color.parseColor("#54263A") else Color.parseColor("#373B70"),
+                12
+            )
             layoutParams = LinearLayout.LayoutParams(dp(38), dp(34))
         })
         diagnosticsCard.addView(diagnosticsTop)
@@ -713,7 +787,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#7169EF"), Color.parseColor("#4785E9"))
+                if (yaldaTheme) intArrayOf(Color.parseColor("#A52E4C"), Color.parseColor("#C75A5A"))
+                else intArrayOf(Color.parseColor("#7169EF"), Color.parseColor("#4785E9"))
             ).apply { cornerRadius = dp(13).toFloat() }
             setOnClickListener { showSmartDiagnosticsDialog() }
         })
@@ -722,7 +797,11 @@ class MainActivity : AppCompatActivity() {
         val chartCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(8))
-            background = roundedBg(Color.parseColor("#131D30"), 18, Color.parseColor("#2D3B56"))
+            background = roundedBg(
+                if (yaldaTheme) Color.parseColor("#1E111A") else Color.parseColor("#131D30"),
+                18,
+                if (yaldaTheme) Color.parseColor("#49303F") else Color.parseColor("#2D3B56")
+            )
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -751,7 +830,7 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(88)
             )
-            background = roundedBg(Color.parseColor("#10192A"), 13)
+            background = roundedBg(if (yaldaTheme) Color.parseColor("#170D14") else Color.parseColor("#10192A"), 13)
         }
         chartCard.addView(speedChartView)
         container.addView(chartCard)
@@ -759,7 +838,11 @@ class MainActivity : AppCompatActivity() {
         val logCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = roundedBg(Color.parseColor("#131B2E"), 16, Color.parseColor("#25314B"))
+            background = roundedBg(
+                if (yaldaTheme) Color.parseColor("#1C1018") else Color.parseColor("#131B2E"),
+                16,
+                if (yaldaTheme) Color.parseColor("#45303D") else Color.parseColor("#25314B")
+            )
         }
 
         tvLogToggle = TextView(this).apply {

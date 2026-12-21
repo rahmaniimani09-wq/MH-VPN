@@ -1,4 +1,4 @@
-name: Build MH VPN v2.1.4
+name: Build MH VPN v2.1.5
 
 on:
   push:
@@ -307,24 +307,24 @@ jobs:
 
       - name: Rename Release APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.1.4.apk
+          cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.1.5.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MH-VPN-v2.1.4
-          path: MH-VPN-v2.1.4.apk
+          name: MH-VPN-v2.1.5
+          path: MH-VPN-v2.1.5.apk
 
-      - name: Publish GitHub Release v2.1.4
+      - name: Publish GitHub Release v2.1.5
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.1.4
-          name: MH VPN v2.1.4
+          tag_name: v2.1.5
+          name: MH VPN v2.1.5
           body: |
-            - WARP over WireGuard فقط پس از تأیید `warp=on` یا `warp=plus` از Cloudflare Trace متصل می‌شود
-            - موتور اختصاصی TunnelBear: گزارش خطای زندهٔ هسته و پل OpenVPN و یک تلاش محدود برای بازیابی اتصال
-            - گزینه‌های WireGuard شخصی و عمومی از فهرست موتورهای قابل انتخاب حذف شدند؛ فایل‌های قبلی پاک نمی‌شوند
-            - نسخه 2.1.4 • نصب مستقیم روی نسخه قبلی با کلید امضای دائمی
-          files: MH-VPN-v2.1.4.apk
+            - WARP over WireGuard پورت UDP ثبت‌شده و fallbackهای 500، 1701 و 4500 را می‌آزماید و وضعیت Cloudflare Trace را تأیید می‌کند
+            - TunnelBear از AES-256-GCM و fallback پورت 7011 پشتیبانی می‌کند
+            - تم موقت شب یلدا با انارهای کوچک در حاشیه‌ها؛ خاموشی خودکار در ۲۳ دسامبر ۲۰۲۶، ساعت ۲۲:۲۷:۳۸ تهران
+            - نسخه 2.1.5 • نصب مستقیم روی نسخه قبلی با کلید امضای دائمی
+          files: MH-VPN-v2.1.5.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

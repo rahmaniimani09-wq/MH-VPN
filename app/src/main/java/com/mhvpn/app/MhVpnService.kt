@@ -14,6 +14,7 @@ import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import hev.htproxy.TProxyService
 import java.io.File
@@ -371,30 +372,38 @@ class MhVpnService : VpnService() {
         val order = (listOfNotNull(fastestIndex) + attempts.indices).distinct()
 
         for (index in order) {
-            if (FreeOfficialCores.isAborted) return -1
             val endpointOverride = attempts[index]
-            val config = WarpWireGuardEngine.buildConfig(this, socksPort, endpointOverride)
-            if (config == null) {
-                appendLog("✕ پروفایل WARP WireGuard ناقص است؛ ثبت دستگاه را دوباره انجام دهید.")
-                return -1
-            }
             val endpoint = labels[index]
-            appendLog(if (endpointOverride != null) "🔎 اتصال نهایی WARP روی IP برتر $endpoint..." else "🌐 آزمون endpoint اصلی WARP...")
-            if (SingBoxEngine.start(this, config, socksPort, sensitiveConfig = true)) {
-                val warpStatus = TunnelProbe.fetchCloudflareWarpStatus(socksPort, timeoutMs = 5000)
-                if (warpStatus in setOf("on", "plus") && !FreeOfficialCores.isAborted) {
-                    activeWarpEndpoint = endpoint
-                    appendLog("✓ خروجی Cloudflare WARP تأیید شد (warp=$warpStatus)")
-                    return socksPort
+            for (port in WarpWireGuardEngine.endpointPorts(this)) {
+                if (FreeOfficialCores.isAborted) return -1
+                val config = WarpWireGuardEngine.buildConfig(
+                    this,
+                    socksPort,
+                    endpointOverride,
+                    endpointPortOverride = port
+                )
+                if (config == null) {
+                    appendLog("✕ پروفایل WARP WireGuard ناقص است؛ ثبت دستگاه را دوباره انجام دهید.")
+                    return -1
                 }
-                if (warpStatus == null) {
-                    appendLog("⚠ Cloudflare Trace پاسخ معتبر نداد؛ اتصال WARP تأیید نشد.")
-                } else {
-                    appendLog("⚠ Cloudflare Trace وضعیت warp=$warpStatus را گزارش کرد؛ این endpoint WARP فعال نیست.")
+                appendLog(if (endpointOverride != null) "🔎 اتصال WARP روی IP برتر $endpoint • UDP/$port..."
+                    else "🌐 آزمون endpoint اصلی WARP • UDP/$port...")
+                if (SingBoxEngine.start(this, config, socksPort, sensitiveConfig = true)) {
+                    val warpStatus = TunnelProbe.fetchCloudflareWarpStatus(socksPort, timeoutMs = 4000)
+                    if (warpStatus in setOf("on", "plus") && !FreeOfficialCores.isAborted) {
+                        activeWarpEndpoint = "$endpoint:$port"
+                        appendLog("✓ خروجی Cloudflare WARP تأیید شد (warp=$warpStatus • UDP/$port)")
+                        return socksPort
+                    }
+                    if (warpStatus == null) {
+                        appendLog("⚠ Cloudflare Trace پاسخ معتبر نداد؛ این IP/پورت تأیید نشد.")
+                    } else {
+                        appendLog("⚠ Cloudflare Trace وضعیت warp=$warpStatus را گزارش کرد؛ این IP/پورت WARP فعال نیست.")
+                    }
                 }
+                SingBoxEngine.stop()
+                appendLog("⚠ این IP/پورت تأیید نشد؛ گزینهٔ بعدی آزمایش می‌شود.")
             }
-            SingBoxEngine.stop()
-            appendLog("⚠ تونل این endpoint تأیید نشد؛ گزینهٔ بعدی آزمایش می‌شود.")
         }
         appendLog("✕ تونل WARP WireGuard برقرار نشد؛ دسترسی UDP شبکه را بررسی کنید.")
         return -1
@@ -527,8 +536,27 @@ class MhVpnService : VpnService() {
                 stopTun2Socks()
                 false
             } else {
-                tproxyRunning.set(true)
-                true
+                val readyDeadline = SystemClock.elapsedRealtime() + 1500L
+                var running = false
+                while (SystemClock.elapsedRealtime() < readyDeadline) {
+                    running = runCatching { TProxyService.TProxyIsRunning() }.getOrDefault(false)
+                    if (running) break
+                    try {
+                        Thread.sleep(50L)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        break
+                    }
+                }
+                if (!running) {
+                    appendLog("✕ هستهٔ TUN-to-SOCKS شروع شد اما مسیر بسته‌ها فعال نشد.")
+                    runCatching { TProxyService.TProxyStopService() }
+                    stopTun2Socks()
+                    false
+                } else {
+                    tproxyRunning.set(true)
+                    true
+                }
             }
         } catch (e: Throwable) {
             appendLog("خطای تونل: ${e.message}")

@@ -104,7 +104,7 @@ object TunnelBearEngine {
      * فایل اعتبارنامه فقط در حافظهٔ خصوصی برنامه نوشته می‌شود و پس از تأیید
      * احراز هویت توسط هسته حذف می‌شود.
      */
-    private fun writeConfig(context: Context): File {
+    private fun writeConfig(context: Context, port: Int, cipher: String): File {
         val dir = workDir(context)
         val ca = runCatching {
             context.assets.open(CA_ASSET).bufferedReader().use { it.readText() }.trim()
@@ -132,14 +132,14 @@ object TunnelBearEngine {
                 appendLine("client")
                 appendLine("dev tun0")
                 appendLine("proto udp")
-                appendLine("remote ${country.host} 443")
+                appendLine("remote ${country.host} $port")
                 appendLine("nobind")
                 appendLine("persist-key")
                 appendLine("persist-tun")
                 appendLine("remote-cert-tls server")
                 appendLine("reneg-sec 0")
                 appendLine("auth-user-pass credentials.txt")
-                appendLine("cipher AES-256-CBC")
+                appendLine("cipher $cipher")
                 appendLine("auth SHA256")
                 appendLine("verb 3")
                 appendLine("<ca>")
@@ -173,33 +173,44 @@ object TunnelBearEngine {
             return -1
         }
 
+        val attempts = listOf(
+            443 to "AES-256-GCM",
+            7011 to "AES-256-GCM",
+            443 to "AES-256-CBC",
+            7011 to "AES-256-CBC"
+        )
         return try {
-            val dir = workDir(context)
-            activeWorkDir = dir
-            val config = writeConfig(context)
-            stopping = false
-            lastError = ""
-            val pb = ProcessBuilder(
-                bin.absolutePath,
-                "-config", config.absolutePath,
-                "-listen", "127.0.0.1:$socksPort"
-            ).directory(dir).redirectErrorStream(true)
-            pb.environment()["HOME"] = dir.absolutePath
-            val p = pb.start()
-            proc = p
-
-            val ready = awaitReady(p, socksPort, onLog)
-            if (!ready) {
+            for ((port, cipher) in attempts) {
+                if (FreeOfficialCores.isAborted) return -1
                 stop()
-                -1
-            } else {
-                val credentials = File(dir, "credentials.txt")
-                if (credentials.exists() && !credentials.delete()) {
-                    onLog("⚠ حذف فایل موقت اعتبارنامهٔ TunnelBear ناموفق بود.")
+                val dir = workDir(context)
+                activeWorkDir = dir
+                val config = writeConfig(context, port, cipher)
+                stopping = false
+                lastError = ""
+                onLog("🔌 تلاش TunnelBear روی UDP/$port با $cipher...")
+                val pb = ProcessBuilder(
+                    bin.absolutePath,
+                    "-config", config.absolutePath,
+                    "-listen", "127.0.0.1:$socksPort",
+                    "-timeout", "25"
+                ).directory(dir).redirectErrorStream(true)
+                pb.environment()["HOME"] = dir.absolutePath
+                val p = pb.start()
+                proc = p
+
+                if (awaitReady(p, socksPort, onLog)) {
+                    val credentials = File(dir, "credentials.txt")
+                    if (credentials.exists() && !credentials.delete()) {
+                        onLog("⚠ حذف فایل موقت اعتبارنامهٔ TunnelBear ناموفق بود.")
+                    }
+                    onLog("✓ تونل TunnelBear آماده شد (${getCountry(context).label} • UDP/$port • $cipher)")
+                    return socksPort
                 }
-                onLog("✓ تونل TunnelBear آماده شد (${getCountry(context).label})")
-                socksPort
+                stop()
             }
+            onLog("✕ اتصال TunnelBear روی پورت‌های 443 و 7011 با رمزنگاری‌های سازگار ناموفق بود.")
+            -1
         } catch (e: Throwable) {
             Log.e(TAG, "start failed: ${e.message}")
             onLog("✕ خطای TunnelBear: ${e.message}")
@@ -271,7 +282,7 @@ object TunnelBearEngine {
         }
 
         val signalled = try {
-            completed.await(55, TimeUnit.SECONDS)
+            completed.await(28, TimeUnit.SECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
