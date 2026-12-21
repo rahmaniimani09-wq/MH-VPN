@@ -22,81 +22,76 @@ object WireGuardProfile {
         private val privateKey: String,
         private val peerKey: String,
         private val sharedKey: String?,
+        private val allowedIps: List<String>,
         val endpoint: String,
         val endpointPort: Int,
         val dns: String,
-        val mtu: Int
+        val mtu: Int,
+        private val keepaliveSeconds: Int
     ) {
         fun buildConfig(socksPort: Int, endpointOverride: String? = null): String = JSONObject().apply {
             put("log", JSONObject().put("level", "warn").put("timestamp", false))
-            put("dns", JSONObject().apply {
-                put("servers", JSONArray().put(JSONObject().apply {
-                    put("tag", "tunnel-dns")
-                    put("address", dns)
-                    put("detour", "private-wg")
-                }))
-                put("strategy", "ipv4_only")
-            })
             put("inbounds", JSONArray().put(JSONObject().apply {
                 put("type", "socks")
                 put("listen", "127.0.0.1")
                 put("listen_port", socksPort)
             }))
-            put("outbounds", JSONArray().put(JSONObject().apply {
-                put("type", "wireguard")
-                put("tag", "private-wg")
-                put("server", endpointOverride?.takeIf { WireGuardProfile.isIpLiteral(it) } ?: endpoint)
-                put("server_port", endpointPort)
-                put("system_interface", false)
-                put("local_address", localAddresses())
-                put("private_key", privateKey)
-                put("peer_public_key", peerKey)
-                if (sharedKey != null) put("pre_shared_key", sharedKey)
-                put("mtu", mtu)
-            }))
+            put("endpoints", JSONArray().put(wireGuardEndpoint(
+                tag = "private-wg",
+                server = endpointOverride?.takeIf { WireGuardProfile.isIpLiteral(it) } ?: endpoint
+            )))
             put("route", JSONObject().put("final", "private-wg"))
         }.toString()
 
-        /** Multiple isolated WireGuard outbounds let the same profile be measured concurrently. */
+        /** Multiple isolated WireGuard endpoints let the same profile be measured concurrently. */
         fun buildProbeConfig(socksPorts: List<Int>, endpoints: List<String>): String? {
             if (socksPorts.size < 2 || socksPorts.size != endpoints.size || endpoints.size > 4) return null
             if (socksPorts.any { it !in 1..65535 } || endpoints.any { !WireGuardProfile.isIpLiteral(it) }) return null
 
             val inbounds = JSONArray()
-            val outbounds = JSONArray()
+            val wireGuardEndpoints = JSONArray()
             val rules = JSONArray()
             endpoints.forEachIndexed { index, server ->
                 val inboundTag = "wg-probe-in-$index"
-                val outboundTag = "wg-probe-out-$index"
+                val endpointTag = "wg-probe-out-$index"
                 inbounds.put(JSONObject().apply {
                     put("type", "socks")
                     put("tag", inboundTag)
                     put("listen", "127.0.0.1")
                     put("listen_port", socksPorts[index])
                 })
-                outbounds.put(JSONObject().apply {
-                    put("type", "wireguard")
-                    put("tag", outboundTag)
-                    put("server", server)
-                    put("server_port", endpointPort)
-                    put("system_interface", false)
-                    put("local_address", localAddresses())
-                    put("private_key", privateKey)
-                    put("peer_public_key", peerKey)
-                    if (sharedKey != null) put("pre_shared_key", sharedKey)
-                    put("mtu", mtu)
-                })
+                wireGuardEndpoints.put(wireGuardEndpoint(endpointTag, server))
                 rules.put(JSONObject().apply {
                     put("inbound", JSONArray().put(inboundTag))
-                    put("outbound", outboundTag)
+                    put("outbound", endpointTag)
                 })
             }
             return JSONObject().apply {
                 put("log", JSONObject().put("level", "warn").put("timestamp", false))
                 put("inbounds", inbounds)
-                put("outbounds", outbounds)
+                put("endpoints", wireGuardEndpoints)
                 put("route", JSONObject().put("rules", rules).put("final", "wg-probe-out-0"))
             }.toString()
+        }
+
+        private fun wireGuardEndpoint(tag: String, server: String): JSONObject {
+            val peer = JSONObject().apply {
+                put("address", server)
+                put("port", endpointPort)
+                put("public_key", peerKey)
+                if (sharedKey != null) put("pre_shared_key", sharedKey)
+                put("allowed_ips", JSONArray().apply { allowedIps.forEach { put(it) } })
+                if (keepaliveSeconds > 0) put("persistent_keepalive_interval", keepaliveSeconds)
+            }
+            return JSONObject().apply {
+                put("type", "wireguard")
+                put("tag", tag)
+                put("system", false)
+                put("mtu", mtu)
+                put("address", localAddresses())
+                put("private_key", privateKey)
+                put("peers", JSONArray().put(peer))
+            }
         }
 
         fun formatEndpoint(host: String): String =
@@ -187,16 +182,21 @@ object WireGuardProfile {
             ?: throw IllegalArgumentException("DNS address is invalid")
         val mtu = iface["MTU"]?.let { it.toIntOrNull()?.takeIf { value -> value in 1280..1500 } ?: throw IllegalArgumentException() }
             ?: 1420
+        val keepaliveSeconds = peer["PersistentKeepalive"]?.let { value ->
+            value.toIntOrNull()?.takeIf { it in 0..65535 } ?: throw IllegalArgumentException()
+        } ?: 0
 
         return Profile(
             addresses.joinToString(", "),
             key(iface.getValue("PrivateKey")),
             key(peer.getValue("PublicKey")),
             peer["PresharedKey"]?.let(::key),
+            allowedIps,
             host,
             port,
             dns,
-            mtu
+            mtu,
+            keepaliveSeconds
         )
     }
 

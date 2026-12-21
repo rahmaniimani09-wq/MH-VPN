@@ -166,7 +166,7 @@ object WarpWireGuardEngine {
         }
     }
 
-    /** کانفیگ sing-box برای WireGuard؛ null یعنی استفاده از endpoint دامنه‌ای اصلی. */
+    /** sing-box 1.11+ WireGuard endpoint config; null means use Cloudflare's registered hostname. */
     fun buildConfig(
         context: Context,
         socksPort: Int,
@@ -181,37 +181,26 @@ object WarpWireGuardEngine {
         if (privateKey.isBlank() || peerPublic.isBlank() || v4.isBlank()) return null
 
         val server = endpointOverride?.takeIf(::isIpv4) ?: endpoint(context)
-        val localAddresses = JSONArray().put(v4).apply { if (v6.isNotBlank()) put(v6) }
-        val reserved = p.getString(KEY_RESERVED, "").orEmpty()
+        val addresses = JSONArray().put(v4).apply { if (v6.isNotBlank()) put(v6) }
         val port = endpointPortOverride?.takeIf { it in 1..65535 } ?: endpointPort(context)
+        val endpoint = wireGuardEndpoint(
+            tag = "warp-wg",
+            server = server,
+            port = port,
+            addresses = addresses,
+            privateKey = privateKey,
+            peerPublic = peerPublic,
+            reserved = p.getString(KEY_RESERVED, "").orEmpty()
+        )
 
         return JSONObject().apply {
             put("log", JSONObject().put("level", "warn").put("timestamp", false))
-            put("dns", JSONObject().apply {
-                put("servers", JSONArray().put(JSONObject().apply {
-                    put("tag", "warp-dns")
-                    put("address", DNS)
-                    put("detour", "warp-wg")
-                }))
-                put("strategy", "ipv4_only")
-            })
             put("inbounds", JSONArray().put(JSONObject().apply {
                 put("type", "socks")
                 put("listen", "127.0.0.1")
                 put("listen_port", socksPort)
             }))
-            put("outbounds", JSONArray().put(JSONObject().apply {
-                put("type", "wireguard")
-                put("tag", "warp-wg")
-                put("server", server)
-                put("server_port", port)
-                put("system_interface", false)
-                put("local_address", localAddresses)
-                put("private_key", privateKey)
-                put("peer_public_key", peerPublic)
-                runCatching { JSONArray(reserved) }.getOrNull()?.let { put("reserved", it) }
-                put("mtu", MTU)
-            }))
+            put("endpoints", JSONArray().put(endpoint))
             put("route", JSONObject().put("final", "warp-wg"))
         }.toString()
     }
@@ -232,40 +221,65 @@ object WarpWireGuardEngine {
         val reserved = p.getString(KEY_RESERVED, "").orEmpty()
         val port = p.getInt(KEY_ENDPOINT_PORT, DEFAULT_PORT).takeIf { it in 1..65535 } ?: DEFAULT_PORT
         val inbounds = JSONArray()
-        val outbounds = JSONArray()
+        val endpoints = JSONArray()
         val rules = JSONArray()
         endpointOverrides.forEachIndexed { index, endpointOverride ->
             val inboundTag = "warp-probe-in-$index"
-            val outboundTag = "warp-probe-out-$index"
+            val endpointTag = "warp-probe-out-$index"
             inbounds.put(JSONObject().apply {
                 put("type", "socks")
                 put("tag", inboundTag)
                 put("listen", "127.0.0.1")
                 put("listen_port", socksPorts[index])
             })
-            outbounds.put(JSONObject().apply {
-                put("type", "wireguard")
-                put("tag", outboundTag)
-                put("server", endpointOverride ?: endpoint(context))
-                put("server_port", port)
-                put("system_interface", false)
-                put("local_address", JSONArray(addresses.toString()))
-                put("private_key", privateKey)
-                put("peer_public_key", peerPublic)
-                runCatching { JSONArray(reserved) }.getOrNull()?.let { put("reserved", it) }
-                put("mtu", MTU)
-            })
+            endpoints.put(wireGuardEndpoint(
+                tag = endpointTag,
+                server = endpointOverride ?: endpoint(context),
+                port = port,
+                addresses = addresses,
+                privateKey = privateKey,
+                peerPublic = peerPublic,
+                reserved = reserved
+            ))
             rules.put(JSONObject().apply {
                 put("inbound", JSONArray().put(inboundTag))
-                put("outbound", outboundTag)
+                put("outbound", endpointTag)
             })
         }
         return JSONObject().apply {
             put("log", JSONObject().put("level", "warn").put("timestamp", false))
             put("inbounds", inbounds)
-            put("outbounds", outbounds)
+            put("endpoints", endpoints)
             put("route", JSONObject().put("rules", rules).put("final", "warp-probe-out-0"))
         }.toString()
+    }
+
+    private fun wireGuardEndpoint(
+        tag: String,
+        server: String,
+        port: Int,
+        addresses: JSONArray,
+        privateKey: String,
+        peerPublic: String,
+        reserved: String
+    ): JSONObject {
+        val peer = JSONObject().apply {
+            put("address", server)
+            put("port", port)
+            put("public_key", peerPublic)
+            put("allowed_ips", JSONArray().put("0.0.0.0/0").put("::/0"))
+            put("persistent_keepalive_interval", 25)
+            runCatching { JSONArray(reserved) }.getOrNull()?.let { put("reserved", it) }
+        }
+        return JSONObject().apply {
+            put("type", "wireguard")
+            put("tag", tag)
+            put("system", false)
+            put("mtu", MTU)
+            put("address", JSONArray(addresses.toString()))
+            put("private_key", privateKey)
+            put("peers", JSONArray().put(peer))
+        }
     }
 
     private fun parseEndpoint(value: Any?): Pair<String, Int> {

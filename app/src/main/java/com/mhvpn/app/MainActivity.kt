@@ -73,7 +73,7 @@ import java.util.concurrent.atomic.AtomicReference
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        private const val APP_VERSION = "2.1.5"
+        private const val APP_VERSION = "2.1.6"
         private const val TELEGRAM_URL = "https://t.me/mhvpn_official"
         private const val GITHUB_LATEST_API = "https://api.github.com/repos/rahmaniimani09-wq/MH-VPN/releases/latest"
         private const val GITHUB_RELEASES_URL = "https://github.com/rahmaniimani09-wq/MH-VPN/releases"
@@ -1279,7 +1279,7 @@ class MainActivity : AppCompatActivity() {
 
         val engines = listOf(
             Triple(5, "🦊 Firefox VPN", "تونل اختصاصی موزیلا • نیاز به ورود به حساب Firefox"),
-            Triple(TunnelBearEngine.MODE, "🐻 اختصاصی", "تونل OpenVPN با حساب TunnelBear • سرورهای ۱۲ کشور"),
+            Triple(TunnelBearEngine.MODE, "🐻 OpenVPN سازگار", "اتصال غیررسمی با حساب TunnelBear • ۱۲ میزبان • ابتدا هشدار امنیتی را بخوانید"),
             Triple(WarpWireGuardEngine.MODE, "🌐 WARP over WireGuard", "ثبت دستگاه کلودفلر • اسکن و آزمون خودکار IPهای تمیز"),
             Triple(6, "⚡ Aether (WARP واقعی)", "هسته مستقل و مستقیم کلودفلر با عبور از DPI (بدون سرور شلوغ عمومی)"),
             Triple(0, "Psiphon", "پایدار و همه‌کاره برای استفاده روزمره، وب‌گردی و اینستاگرام"),

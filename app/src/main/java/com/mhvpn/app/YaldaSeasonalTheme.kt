@@ -6,9 +6,12 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.os.SystemClock
+import android.view.Choreographer
 import android.view.View
+import android.widget.FrameLayout
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlin.math.ceil
 
 object YaldaSeasonalTheme {
     private val tehranZone = ZoneId.of("Asia/Tehran")
@@ -28,22 +31,96 @@ object YaldaSeasonalTheme {
 }
 
 /** Small, low-contrast pomegranates fall only through the narrow side gutters. */
-class YaldaPomegranateView(context: Context) : View(context) {
+class YaldaPomegranateView(context: Context) : FrameLayout(context) {
     private data class Particle(
         val xFraction: Float,
         val sizeDp: Float,
         val durationMs: Long,
-        val phaseMs: Long
+        val phaseMs: Long,
+        val view: PomegranateParticleView
     )
 
     private val particles = listOf(
-        Particle(0.018f, 8f, 5200L, 0L),
-        Particle(0.046f, 7f, 6100L, 1700L),
-        Particle(0.954f, 8f, 5700L, 2900L),
-        Particle(0.982f, 7f, 6500L, 900L),
-        Particle(0.026f, 7.5f, 5900L, 3900L),
-        Particle(0.974f, 8f, 6300L, 4600L)
+        Particle(0.018f, 8f, 5200L, 0L, PomegranateParticleView(context)),
+        Particle(0.046f, 7f, 6100L, 1700L, PomegranateParticleView(context)),
+        Particle(0.954f, 8f, 5700L, 2900L, PomegranateParticleView(context)),
+        Particle(0.982f, 7f, 6500L, 900L, PomegranateParticleView(context)),
+        Particle(0.026f, 7.5f, 5900L, 3900L, PomegranateParticleView(context)),
+        Particle(0.974f, 8f, 6300L, 4600L, PomegranateParticleView(context))
     )
+
+    private var animationActive = false
+    private val frameCallback = Choreographer.FrameCallback {
+        if (!animationActive || !isShown || width <= 0 || height <= 0) {
+            stopAnimation()
+            return@FrameCallback
+        }
+        updateParticles(SystemClock.uptimeMillis())
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
+
+    init {
+        isClickable = false
+        isFocusable = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        clipChildren = true
+        clipToPadding = true
+        setWillNotDraw(true)
+        val density = resources.displayMetrics.density
+        particles.forEach { particle ->
+            val size = ceil(particle.sizeDp * density).toInt().coerceAtLeast(1)
+            addView(particle.view, LayoutParams(size, size))
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        startAnimation()
+    }
+
+    override fun onDetachedFromWindow() {
+        stopAnimation()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (isShown) startAnimation() else stopAnimation()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        updateParticles(SystemClock.uptimeMillis())
+    }
+
+    private fun startAnimation() {
+        if (animationActive || !isAttachedToWindow || !isShown) return
+        animationActive = true
+        updateParticles(SystemClock.uptimeMillis())
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
+
+    private fun stopAnimation() {
+        if (!animationActive) return
+        animationActive = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+    }
+
+    private fun updateParticles(now: Long) {
+        if (width <= 0 || height <= 0) return
+        val density = resources.displayMetrics.density
+        particles.forEach { particle ->
+            val size = particle.sizeDp * density
+            val progress = ((now + particle.phaseMs) % particle.durationMs).toFloat() / particle.durationMs
+            val centerY = progress * (height + size * 2f) - size
+            val centerX = width * particle.xFraction
+            particle.view.x = centerX - size / 2f
+            particle.view.y = centerY - size * 0.52f
+        }
+    }
+}
+
+private class PomegranateParticleView(context: Context) : View(context) {
     private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(198, 40, 72)
         alpha = 76
@@ -54,30 +131,12 @@ class YaldaPomegranateView(context: Context) : View(context) {
     }
     private val crownPath = Path()
 
-    init {
-        isClickable = false
-        isFocusable = false
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-    }
-
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (width <= 0 || height <= 0) return
-
-        val now = SystemClock.uptimeMillis()
-        val density = resources.displayMetrics.density
-        particles.forEach { particle ->
-            val size = particle.sizeDp * density
-            val cycle = particle.durationMs
-            val progress = ((now + particle.phaseMs) % cycle).toFloat() / cycle
-            val y = progress * (height + size * 2f) - size
-            val x = width * particle.xFraction
-            drawPomegranate(canvas, x, y, size)
-        }
-        postInvalidateDelayed(34L)
-    }
-
-    private fun drawPomegranate(canvas: Canvas, cx: Float, cy: Float, size: Float) {
+        val size = minOf(width, height).toFloat()
+        if (size <= 0f) return
+        val cx = width / 2f
+        val cy = size * 0.52f
         canvas.drawOval(
             cx - size * 0.38f,
             cy - size * 0.12f,

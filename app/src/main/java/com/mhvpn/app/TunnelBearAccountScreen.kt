@@ -17,10 +17,10 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 
 /**
- * صفحهٔ ورود حساب TunnelBear و انتخاب کشور سرور.
+ * صفحهٔ سازگاری OpenVPN و انتخاب میزبان منتسب به TunnelBear.
  *
- * ورود به سایت لازم نیست: ایمیل و رمز همان‌هایی هستند که تونل‌بیر روی سرور
- * OpenVPN با `auth-user-pass` بررسی می‌کند.
+ * TunnelBear پیکربندی دستی این روش را رسماً مستند نمی‌کند؛ کاربر باید پیش از ارسال
+ * اعتبارنامه‌ها، میزبان‌های OpenVPN را خودش معتبر بداند.
  */
 class TunnelBearAccountScreen(private val activity: AppCompatActivity) {
 
@@ -46,7 +46,7 @@ class TunnelBearAccountScreen(private val activity: AppCompatActivity) {
         })
 
         root.addView(TextView(activity).apply {
-            text = "ایمیل و رمز حساب TunnelBear خود را وارد کنید. این اطلاعات فقط روی همین گوشی می‌مانند."
+            text = "این اتصال OpenVPN غیررسمی و بدون پیکربندی مستند TunnelBear است. ایمیل و رمز فقط روی گوشی ذخیره می‌شوند، اما هنگام اتصال به میزبان انتخاب‌شده ارسال خواهند شد؛ فقط اگر به آن اعتماد دارید ادامه دهید."
             textSize = 12.5f
             setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER

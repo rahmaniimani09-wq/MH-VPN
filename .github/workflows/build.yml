@@ -1,4 +1,4 @@
-name: Build MH VPN v2.1.5
+name: Build MH VPN v2.1.6
 
 on:
   push:
@@ -158,92 +158,150 @@ jobs:
               fallback.save(flag_out)
           EOF
 
-      - name: Ensure Xray core, Tunnel AAR and Geo assets exist
+      - name: Download pinned Xray, Hev and Geo data assets
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p app/libs app/src/main/assets
-          if [ ! -f app/libs/libv2ray.aar ]; then
-            AAR_URL=$(curl -sL https://api.github.com/repos/2dust/AndroidLibXrayLite/releases/latest | grep -oE 'https://[^"]+libv2ray\.aar' | head -n 1)
-            if [ -n "$AAR_URL" ]; then
-              curl -sL "$AAR_URL" -o app/libs/libv2ray.aar
-            fi
-          fi
-          if [ ! -f app/libs/hev-socks5-tunnel.aar ]; then
-            HEV_URL=$(curl -sL https://api.github.com/repos/heiher/hev-socks5-tunnel/releases/latest | grep -oE 'https://[^"]+\.aar' | head -n 1)
-            if [ -n "$HEV_URL" ]; then
-              curl -sL "$HEV_URL" -o app/libs/hev-socks5-tunnel.aar
-            else
-              curl -sL https://github.com/heiher/hev-socks5-tunnel/releases/latest/download/hev-socks5-tunnel.aar -o app/libs/hev-socks5-tunnel.aar
-            fi
-          fi
-          if [ ! -f app/src/main/assets/geoip.dat ]; then
-            curl -sL https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat -o app/src/main/assets/geoip.dat
-          fi
-          if [ ! -f app/src/main/assets/geosite.dat ]; then
-            curl -sL https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat -o app/src/main/assets/geosite.dat
-          fi
+
+          curl -fsSL --retry 3 https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.12.11/libv2ray.aar -o app/libs/libv2ray.aar
+          echo "228e169a49c44a7f49474c8eff900201c035f2e1abe16088dfeeaee491544d20  app/libs/libv2ray.aar" | sha256sum -c -
+
+          curl -fsSL --retry 3 https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel.aar -o app/libs/hev-socks5-tunnel.aar
+          echo "1bbdf035cf1185bcff63a3c8396b4949cff8cf385023d3f4d16dff786902ad34  app/libs/hev-socks5-tunnel.aar" | sha256sum -c -
+
+          GEO_RELEASE="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612202206"
+          curl -fsSL --retry 3 "$GEO_RELEASE/geoip.dat" -o app/src/main/assets/geoip.dat
+          echo "ccffaf79d3d76e0474ebdf5c9abc33cd6912f68a22898abddf32c8c063f0eeef  app/src/main/assets/geoip.dat" | sha256sum -c -
+          curl -fsSL --retry 3 "$GEO_RELEASE/geosite.dat" -o app/src/main/assets/geosite.dat
+          echo "31d02d843e26c8d2cd99ddd914211b1c78bf70ebfac88ff77d27134ac8685602  app/src/main/assets/geosite.dat" | sha256sum -c -
 
       - name: Install Aether WARP Engine Binaries (arm64-v8a & armeabi-v7a)
         run: |
           set -euo pipefail
           mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a /tmp/aether
-          RELEASE="https://github.com/arman-org/Aether/releases/download/arman-v2.4.0-1"
+          RELEASE="https://github.com/arman-org/Aether/releases/download/arman-v2.5.0-1"
 
           curl -fsSL --retry 3 -o /tmp/aether/arm64.tar.gz "$RELEASE/aether-android-arm64-v8a.tar.gz"
-          echo "abf96a03b09835538d934de05ce3eda42535f2b0a7441b8f99bc0ad7c854d934  /tmp/aether/arm64.tar.gz" | sha256sum -c -
+          echo "376b27f4eff616f312827bd848e314033355d37e51b0d71e20a0d7296ff3067d  /tmp/aether/arm64.tar.gz" | sha256sum -c -
           tar -xzf /tmp/aether/arm64.tar.gz -C /tmp/aether
           mv /tmp/aether/aether app/src/main/jniLibs/arm64-v8a/libaether.so
           chmod 0755 app/src/main/jniLibs/arm64-v8a/libaether.so
 
           curl -fsSL --retry 3 -o /tmp/aether/armv7.tar.gz "$RELEASE/aether-android-armeabi-v7a.tar.gz"
-          echo "6c74401549f53b0772833d55dfd05f8a079ceb72ccf5c951aede10d9ae6bcddc  /tmp/aether/armv7.tar.gz" | sha256sum -c -
+          echo "74343b384042dd58e24524d67ebb02eafd4a626760e0ae66a7649dcd90b72359  /tmp/aether/armv7.tar.gz" | sha256sum -c -
           tar -xzf /tmp/aether/armv7.tar.gz -C /tmp/aether
           mv /tmp/aether/aether app/src/main/jniLibs/armeabi-v7a/libaether.so
           chmod 0755 app/src/main/jniLibs/armeabi-v7a/libaether.so
 
-      - name: Build Independent DNSTT Binaries (arm64-v8a & armeabi-v7a)
+      - name: Build pinned DNSTT Binaries (arm64-v8a & armeabi-v7a)
+        shell: bash
         run: |
-          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a
-          if git clone --depth 1 https://www.bamsoftware.com/git/dnstt.git /tmp/dnstt || git clone --depth 1 https://github.com/Mygod/dnstt.git /tmp/dnstt; then
-            cd /tmp/dnstt/dnstt-client
-            CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libdnstt.so" .
-            CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libdnstt.so" .
-          else
-            echo "Warning: Could not clone dnstt source; continuing."
-          fi
+          set -euo pipefail
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a /tmp/dnstt
+          git -C /tmp/dnstt init -q
+          git -C /tmp/dnstt remote add origin https://github.com/Mygod/dnstt.git
+          git -C /tmp/dnstt fetch --depth 1 origin 17aa1fed864cd5493e3d09a14df1b8b5cc1df123
+          git -C /tmp/dnstt checkout --detach FETCH_HEAD
+          cd /tmp/dnstt/dnstt-client
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libdnstt.so" .
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libdnstt.so" .
 
-      - name: Build Firefox VPN (Arman Core) Binaries (arm64-v8a & armeabi-v7a)
+      - name: Build pinned Firefox VPN (Arman Core) Binaries (arm64-v8a & armeabi-v7a)
+        shell: bash
         run: |
-          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a
-          if git clone --depth 1 https://github.com/armanlife/arman-vpn-client.git /tmp/arman; then
-            cd /tmp/arman/core
-            GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libarmanvpn.so" ./cmd/arman-vpn-core || echo "Warning: arm64 arman-vpn-core build skipped"
-            GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libarmanvpn.so" ./cmd/arman-vpn-core || echo "Warning: armv7 arman-vpn-core build skipped"
-          else
-            echo "Warning: Could not clone arman-vpn-client; continuing."
-          fi
+          set -euo pipefail
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a /tmp/arman
+          git -C /tmp/arman init -q
+          git -C /tmp/arman remote add origin https://github.com/armanlife/arman-vpn-client.git
+          git -C /tmp/arman fetch --depth 1 origin d42be7573ae36d512dd178b54b61304174a53c3e
+          git -C /tmp/arman checkout --detach FETCH_HEAD
+          cd /tmp/arman/core
+          GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libarmanvpn.so" ./cmd/arman-vpn-core || echo "Warning: arm64 arman-vpn-core build skipped"
+          GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libarmanvpn.so" ./cmd/arman-vpn-core || echo "Warning: armv7 arman-vpn-core build skipped"
 
-      - name: Install Compatible Sing-box Binaries v1.10.7 (arm64-v8a & armeabi-v7a)
+      - name: Install and validate sing-box 1.12.25 (Android arm64 & armv7)
+        shell: bash
         run: |
-          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a /tmp/sb
-          SB_VER="1.10.7"
-          ARM64_URL="https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-linux-arm64.tar.gz"
-          ARMV7_URL="https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-linux-armv7.tar.gz"
-          curl -fSL "$ARM64_URL" -o /tmp/sb/arm64.tar.gz
-          tar -xzf /tmp/sb/arm64.tar.gz -C /tmp/sb
-          cp /tmp/sb/sing-box-${SB_VER}-linux-arm64/sing-box app/src/main/jniLibs/arm64-v8a/libsingbox.so
-          chmod +x app/src/main/jniLibs/arm64-v8a/libsingbox.so
+          set -euo pipefail
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a /tmp/sb/arm64 /tmp/sb/armv7 /tmp/sb/host
+          SB_VER="1.12.25"
 
-          curl -fSL "$ARMV7_URL" -o /tmp/sb/armv7.tar.gz
-          tar -xzf /tmp/sb/armv7.tar.gz -C /tmp/sb
-          cp /tmp/sb/sing-box-${SB_VER}-linux-armv7/sing-box app/src/main/jniLibs/armeabi-v7a/libsingbox.so
-          chmod +x app/src/main/jniLibs/armeabi-v7a/libsingbox.so
+          curl -fsSL --retry 3 "https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-android-arm64.tar.gz" -o /tmp/sb/arm64.tar.gz
+          echo "b9acee7ba78ccb761ba87e5caf6c6db8eaa64bcb746fcef2f5616089efaf4e19  /tmp/sb/arm64.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/sb/arm64.tar.gz -C /tmp/sb/arm64
+          ARM64_BIN="$(find /tmp/sb/arm64 -type f -name sing-box -print -quit)"
+          test -n "$ARM64_BIN"
+          cp "$ARM64_BIN" app/src/main/jniLibs/arm64-v8a/libsingbox.so
+          chmod 0755 app/src/main/jniLibs/arm64-v8a/libsingbox.so
+
+          curl -fsSL --retry 3 "https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-android-arm.tar.gz" -o /tmp/sb/armv7.tar.gz
+          echo "8a49c92f05d26d44879072cdbeddab95e54e1b9764911301018a81f34d197ebe  /tmp/sb/armv7.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/sb/armv7.tar.gz -C /tmp/sb/armv7
+          ARMV7_BIN="$(find /tmp/sb/armv7 -type f -name sing-box -print -quit)"
+          test -n "$ARMV7_BIN"
+          cp "$ARMV7_BIN" app/src/main/jniLibs/armeabi-v7a/libsingbox.so
+          chmod 0755 app/src/main/jniLibs/armeabi-v7a/libsingbox.so
+
+          curl -fsSL --retry 3 "https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-linux-amd64.tar.gz" -o /tmp/sb/host.tar.gz
+          echo "a1ec76e2b6b139eb747a1b1ebee7d14b8d4be5a833596cad8070a31ef960301f  /tmp/sb/host.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/sb/host.tar.gz -C /tmp/sb/host
+          SINGBOX_CHECK="$(find /tmp/sb/host -type f -name sing-box -print -quit)"
+          test -n "$SINGBOX_CHECK"
+          chmod 0755 "$SINGBOX_CHECK"
+
+          python3 - <<'PY'
+          import base64
+          import json
+          from pathlib import Path
+
+          key = base64.b64encode(bytes(range(1, 33))).decode()
+          def endpoint(tag, host, port):
+              return {
+                  "type": "wireguard", "tag": tag, "system": False, "mtu": 1280,
+                  "address": ["172.16.0.2/32", "fd00::2/128"], "private_key": key,
+                  "peers": [{
+                      "address": host, "port": port, "public_key": key,
+                      "allowed_ips": ["0.0.0.0/0", "::/0"],
+                      "persistent_keepalive_interval": 25, "reserved": [0, 0, 0]
+                  }]
+              }
+          def inbound(tag, port):
+              return {"type": "socks", "tag": tag, "listen": "127.0.0.1", "listen_port": port}
+
+          warp = {
+              "log": {"level": "warn"},
+              "inbounds": [inbound("warp-in", 11080)],
+              "endpoints": [endpoint("warp-wg", "engage.cloudflareclient.com", 2408)],
+              "route": {"final": "warp-wg"}
+          }
+          probes = {
+              "log": {"level": "warn"},
+              "inbounds": [inbound("probe-in-0", 11081), inbound("probe-in-1", 11082)],
+              "endpoints": [endpoint("probe-out-0", "198.51.100.1", 2408), endpoint("probe-out-1", "198.51.100.2", 2408)],
+              "route": {
+                  "rules": [
+                      {"inbound": ["probe-in-0"], "outbound": "probe-out-0"},
+                      {"inbound": ["probe-in-1"], "outbound": "probe-out-1"}
+                  ],
+                  "final": "probe-out-0"
+              }
+          }
+          Path("/tmp/sb/warp-endpoint.json").write_text(json.dumps(warp))
+          Path("/tmp/sb/wireguard-probes.json").write_text(json.dumps(probes))
+          PY
+          "$SINGBOX_CHECK" check -c /tmp/sb/warp-endpoint.json
+          "$SINGBOX_CHECK" check -c /tmp/sb/wireguard-probes.json
           ls -lh app/src/main/jniLibs/arm64-v8a/ app/src/main/jniLibs/armeabi-v7a/
 
       - name: Build OpenVPN (TunnelBear) Core Binary (arm64-v8a & armeabi-v7a)
         run: |
           set -euo pipefail
-          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a
-          git clone --depth 1 https://github.com/ooni/minivpn.git /tmp/minivpn
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a /tmp/minivpn
+          git -C /tmp/minivpn init -q
+          git -C /tmp/minivpn remote add origin https://github.com/ooni/minivpn.git
+          git -C /tmp/minivpn fetch --depth 1 origin 5254d6892315db9d6c9b325d2575f1d7700828ee
+          git -C /tmp/minivpn checkout --detach FETCH_HEAD
           cp -R app/src/main/go/tunnelbear-core /tmp/tb-core
           rm -rf /tmp/tb-core/minivpn
           cp -R /tmp/minivpn /tmp/tb-core/minivpn
@@ -307,24 +365,26 @@ jobs:
 
       - name: Rename Release APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.1.5.apk
+          cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.1.6.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MH-VPN-v2.1.5
-          path: MH-VPN-v2.1.5.apk
+          name: MH-VPN-v2.1.6
+          path: MH-VPN-v2.1.6.apk
 
-      - name: Publish GitHub Release v2.1.5
+      - name: Publish GitHub Release v2.1.6
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.1.5
-          name: MH VPN v2.1.5
+          tag_name: v2.1.6
+          name: MH VPN v2.1.6
           body: |
-            - WARP over WireGuard پورت UDP ثبت‌شده و fallbackهای 500، 1701 و 4500 را می‌آزماید و وضعیت Cloudflare Trace را تأیید می‌کند
-            - TunnelBear از AES-256-GCM و fallback پورت 7011 پشتیبانی می‌کند
-            - تم موقت شب یلدا با انارهای کوچک در حاشیه‌ها؛ خاموشی خودکار در ۲۳ دسامبر ۲۰۲۶، ساعت ۲۲:۲۷:۳۸ تهران
-            - نسخه 2.1.5 • نصب مستقیم روی نسخه قبلی با کلید امضای دائمی
-          files: MH-VPN-v2.1.5.apk
+            - WARP و WireGuard شخصی به endpointهای sing-box 1.12.25 مهاجرت کردند؛ آزمون endpoint واقعی و پورت‌های جایگزین باقی است
+            - کانفیگ‌های WireGuard تک‌endpoint و چندendpoint در CI با sing-box check اعتبارسنجی می‌شوند
+            - هسته‌های اصلی و داده‌های Geo با نسخه و checksum ثابت دریافت می‌شوند
+            - حالت OpenVPN سازگار با TunnelBear صریحاً غیررسمی است؛ سازگاری حساب/میزبان نیازمند آزمون واقعی شبکه است
+            - انیمیشن یلدا با frame callback و redraw مجزای ذرات روان‌تر و کم‌هزینه‌تر شد
+            - نسخه 2.1.6 • نصب مستقیم روی نسخه قبلی با کلید امضای دائمی
+          files: MH-VPN-v2.1.6.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
