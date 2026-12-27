@@ -30,6 +30,8 @@ object NetworkSmartAnalyzer {
     private const val KEY_LANTERN_FRAG = "lantern_fragment_mode"
     private const val KEY_BALANCER = "balancer_enabled"
     private const val KEY_AUTO_REFRESH = "auto_refresh_servers"
+    /** حالت حذف‌شدهٔ موتور اختصاصی؛ کاربران قدیمی به موتور پیش‌فرض منتقل می‌شوند. */
+    private const val RETIRED_PROPRIETARY_MODE = 8
 
     enum class Level { GOOD, WARN, BAD, INFO }
 
@@ -79,7 +81,9 @@ object NetworkSmartAnalyzer {
     fun getSavedEngineMode(context: Context): Int {
         val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val mode = p.getInt(KEY_ENGINE_MODE, 0).coerceIn(0, PublicWireGuardEngine.MODE)
-        if (mode == WireGuardProfile.MODE || mode == WireGuardProfile.PUBLIC_MODE) {
+        if (mode == WireGuardProfile.MODE || mode == WireGuardProfile.PUBLIC_MODE ||
+            mode == RETIRED_PROPRIETARY_MODE
+        ) {
             p.edit().putInt(KEY_ENGINE_MODE, 0).apply()
             return 0
         }
@@ -100,7 +104,6 @@ object NetworkSmartAnalyzer {
         5 -> "Firefox VPN"
         6 -> "Aether (WARP)"
         WireGuardProfile.MODE -> "WireGuard"
-        TunnelBearEngine.MODE -> "اختصاصی"
         WarpWireGuardEngine.MODE -> "WARP WireGuard"
         PublicWireGuardEngine.MODE -> "Public WireGuard"
         else -> "Psiphon"

@@ -10,7 +10,9 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
 import java.net.URLDecoder
+import java.util.concurrent.CompletionService
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -34,6 +36,9 @@ object AutoConfigHarvester {
         "https://cdn.jsdelivr.net/gh/MohammadBahemmat/V2ray-Collector@main/Tested.txt",
         "https://cdn.jsdelivr.net/gh/rzashakeri/v2ray-configs@main/configs/vless.txt",
         "https://cdn.jsdelivr.net/gh/SoliSpirit/v2ray-configs@main/Protocols/vless.txt",
+        "https://cdn.jsdelivr.net/gh/SoliSpirit/v2ray-configs@main/Protocols/vmess.txt",
+        "https://cdn.jsdelivr.net/gh/SoliSpirit/v2ray-configs@main/Protocols/trojan.txt",
+        "https://cdn.jsdelivr.net/gh/rzashakeri/v2ray-configs@main/configs/trojan.txt",
         "https://cdn.jsdelivr.net/gh/itsyebekhe/PSG@main/config.txt",
         "https://cdn.jsdelivr.net/gh/mhcfpTopic/config@main/xray_final.txt",
         "https://cdn.jsdelivr.net/gh/patterniha/Free-Configs@main/configs.txt",
@@ -90,7 +95,7 @@ object AutoConfigHarvester {
         RegexOption.IGNORE_CASE
     )
 
-    private const val CACHE_TTL_MS = 4 * 60 * 1000L
+    private const val CACHE_TTL_MS = 2 * 60 * 1000L
     private const val DEAD_TTL_MS = 3 * 60 * 1000L
 
     private const val PREFS = "mh_vpn_harvest_state_v1"
@@ -103,6 +108,9 @@ object AutoConfigHarvester {
 
     @Volatile var lastHarvestedList: List<ServerCandidate> = emptyList()
     @Volatile var lastHarvestAtMs: Long = 0L
+    @Volatile var lastHarvestFeedCount: Int = 0
+    @Volatile var lastHarvestRawCount: Int = 0
+    @Volatile var lastHarvestHealthyCount: Int = 0
     @Volatile var pinnedServer: ServerCandidate? = null
 
     /**
@@ -205,7 +213,7 @@ object AutoConfigHarvester {
         forceRefresh: Boolean = false,
         onProgress: (String) -> Unit
     ): List<ServerCandidate> {
-        return harvestAndRankInternal(preferredCountry, filterMode, forceRefresh, onProgress)
+        return harvestAndRankInternal(preferredCountry, filterMode, forceRefresh, onProgress, null, null)
     }
 
     /** نسخهٔ آگاه از context: مرده‌ها روی دستگاه ذخیره می‌شوند تا در اجرای بعدی هم کنار بروند. */
@@ -214,10 +222,11 @@ object AutoConfigHarvester {
         preferredCountry: String = "",
         filterMode: String = "ALL",
         forceRefresh: Boolean = false,
-        onProgress: (String) -> Unit
+        onProgress: (String) -> Unit,
+        onProgressDetail: ((String, Int) -> Unit)? = null
     ): List<ServerCandidate> {
         loadDeadFromDisk(context)
-        return harvestAndRankInternal(preferredCountry, filterMode, forceRefresh, onProgress, context)
+        return harvestAndRankInternal(preferredCountry, filterMode, forceRefresh, onProgress, context, onProgressDetail)
     }
 
     private fun harvestAndRankInternal(
@@ -225,13 +234,20 @@ object AutoConfigHarvester {
         filterMode: String = "ALL",
         forceRefresh: Boolean = false,
         onProgress: (String) -> Unit,
-        context: Context? = null
+        context: Context? = null,
+        onProgressDetail: ((String, Int) -> Unit)? = null
     ): List<ServerCandidate> {
+        fun report(message: String, percent: Int) {
+            onProgress(message)
+            onProgressDetail?.invoke(message, percent.coerceIn(0, 100))
+        }
+
         if (!forceRefresh) {
             pinnedServer?.let { pinned ->
                 if (!isDead(pinned) &&
                     (preferredCountry.isBlank() || preferredCountry == "ALL" || pinned.country.contains(preferredCountry))) {
                     val others = lastHarvestedList.filter { it.id != pinned.id && !isDead(it) }
+                    report("سرور انتخابی و ${others.size} سرور ذخیره‌شده آماده است...", 100)
                     return listOf(pinned) + others
                 }
             }
@@ -242,7 +258,7 @@ object AutoConfigHarvester {
             cachedByMode[cacheKey]?.let { (ts, cachedList) ->
                 val alive = cachedList.filter { !isDead(it) }
                 if (alive.isNotEmpty() && (System.currentTimeMillis() - ts) < CACHE_TTL_MS) {
-                    onProgress("استفاده از لیست آماده سرورها (${alive.size} سرور)...")
+                    report("استفاده از لیست آماده سرورها (${alive.size} سرور)...", 100)
                     return alive
                 }
             }
@@ -258,51 +274,72 @@ object AutoConfigHarvester {
             else -> tier1GeneralFeeds
         }
 
-        // همیشه ۶ کانال تلگرامی تصادفی کنار مخازن گیت‌هاب هم‌زمان خوانده می‌شود
-        val rotatingTgFeeds = telegramChannelPool.shuffled().take(6).map { "https://t.me/s/$it" }
+        // ده کانال تصادفی کنار همهٔ مخازن گیت‌هاب هم‌زمان خوانده می‌شوند تا هر بار بخش تازه‌تری از منابع دیده شود.
+        val rotatingTgFeeds = telegramChannelPool.shuffled().take(10).map { "https://t.me/s/$it" }
         val combinedFeeds = (baseFeeds + rotatingTgFeeds).distinct()
 
-        val rawLinks = fetchFeedBatch(
+        report("آماده‌سازی دریافت از ${combinedFeeds.size} منبع سرور...", 8)
+        val fetchResult = fetchFeedBatch(
             feeds = combinedFeeds,
-            maxLinks = 180,
+            maxLinks = 360,
             includeSingBoxOnly = (filterMode == "SINGBOX"),
             onProgress = onProgress,
+            onProgressDetail = onProgressDetail,
             progressMsg = "دریافت هم‌زمان از مخازن پرسرعت و کانال‌های فعال..."
         )
+        val rawLinks = fetchResult.links
+        lastHarvestFeedCount = fetchResult.feedsOk
+        lastHarvestRawCount = rawLinks.size
 
         if (rawLinks.isEmpty() || FreeOfficialCores.isAborted) {
-            if (forceRefresh && !FreeOfficialCores.isAborted) lastHarvestedList = emptyList()
+            lastHarvestHealthyCount = 0
+            if (forceRefresh && !FreeOfficialCores.isAborted) {
+                lastHarvestedList = emptyList()
+                report("هیچ سروری از منابع دریافت نشد؛ اتصال اینترنت را بررسی کنید.", 100)
+            }
             return emptyList()
         }
-        onProgress("سنجش هم‌زمان اتصال ${rawLinks.size} سرور کشف‌شده...")
+        report("دریافت از ${fetchResult.feedsOk}/${fetchResult.feedsTotal} منبع: ${rawLinks.size} پیوند سرور", 46)
+        report("سنجش هم‌زمان اتصال ${rawLinks.size} سرور کشف‌شده...", 48)
 
-        val pool = Executors.newFixedThreadPool(28)
-        val futures = rawLinks.mapIndexed { idx, link ->
-            pool.submit<ServerCandidate?> {
+        val pool = Executors.newFixedThreadPool(48)
+        val completion: CompletionService<ServerCandidate?> = ExecutorCompletionService(pool)
+        rawLinks.forEachIndexed { idx, link ->
+            completion.submit<ServerCandidate?> {
                 if (FreeOfficialCores.isAborted) return@submit null
                 parseAndTcpPing(link, idx)
             }
         }
-        pool.shutdown()
 
         val seenEndpoints = HashSet<String>()
         val healthy = mutableListOf<ServerCandidate>()
-        val pingDeadline = System.currentTimeMillis() + 4200L
-
-        for (f in futures) {
-            if (FreeOfficialCores.isAborted) break
+        val pingDeadline = System.currentTimeMillis() + 7000L
+        val total = rawLinks.size
+        var completed = 0
+        while (completed < total && !FreeOfficialCores.isAborted) {
             val remaining = pingDeadline - System.currentTimeMillis()
             if (remaining <= 0L) break
-            try {
-                val cand = f.get(remaining.coerceAtMost(1400L), TimeUnit.MILLISECONDS) ?: continue
-                if (isDead(cand)) continue
+            val future = try {
+                completion.poll(remaining, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            } ?: break
+            completed++
+            val cand = runCatching { future.get() }.getOrNull()
+            if (cand != null && !isDead(cand)) {
                 val epKey = "${cand.host}:${cand.port}"
                 if (seenEndpoints.add(epKey)) healthy.add(cand)
-            } catch (_: Throwable) { }
+            }
+            if (completed == total || completed % 20 == 0) {
+                val percent = 48 + ((completed * 44) / total.coerceAtLeast(1))
+                report("سنجش اتصال سرورها ($completed/$total • ${healthy.size} سالم)...", percent)
+            }
         }
         try { pool.shutdownNow() } catch (_: Throwable) { }
         try { pool.awaitTermination(1200L, TimeUnit.MILLISECONDS) } catch (_: Throwable) { }
         if (context != null) runCatching { saveDeadToDisk(context) }
+        lastHarvestHealthyCount = healthy.size
 
         val sorted = if (filterMode == "SINGBOX") {
             healthy.sortedWith(compareBy<ServerCandidate> {
@@ -313,7 +350,7 @@ object AutoConfigHarvester {
         }
 
         // در دریافت تازه، فهرست نمایشی هم باید جایگزین شود؛ نتیجهٔ خالی نباید سرورهای قدیمی را نگه دارد.
-        lastHarvestedList = sorted.take(50)
+        lastHarvestedList = sorted.take(120)
         lastHarvestAtMs = System.currentTimeMillis()
 
         var result = sorted
@@ -333,41 +370,54 @@ object AutoConfigHarvester {
         // تنوع: اگر همیشه فقط سریع‌ترین‌ها اول امتحان شوند، هر بار همان چند سرور قدیمی
         // انتخاب می‌شوند. نیمهٔ بهتر لیست را تصادفی می‌کنیم تا هر اتصال سرورهای تازه‌تری
         // ببیند، ولی کیفیت (پینگ پایین) حفظ شود.
-        val finalList = if (result.size > 12) {
+        val finalList = if (result.size > 16) {
             val half = result.size / 2
-            (result.take(half).shuffled() + result.drop(half)).take(35)
+            (result.take(half).shuffled() + result.drop(half)).take(60)
         } else {
-            result.take(35)
+            result.take(60)
         }
         if (finalList.isNotEmpty()) {
             cachedByMode[cacheKey] = System.currentTimeMillis() to finalList
         }
+        report(
+            "آماده شد: ${finalList.size} سرور برتر از ${healthy.size} سرور سالم • ${fetchResult.feedsOk}/${fetchResult.feedsTotal} منبع",
+            100
+        )
         return finalList
     }
+
+    private data class FeedFetchResult(
+        val links: List<String>,
+        val feedsOk: Int,
+        val feedsTotal: Int
+    )
 
     private fun fetchFeedBatch(
         feeds: List<String>,
         maxLinks: Int,
         includeSingBoxOnly: Boolean,
         onProgress: (String) -> Unit,
+        onProgressDetail: ((String, Int) -> Unit)?,
         progressMsg: String
-    ): List<String> {
+    ): FeedFetchResult {
         onProgress(progressMsg)
+        onProgressDetail?.invoke(progressMsg, 10)
         val client = OkHttpClient.Builder()
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .callTimeout(6, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(7, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
 
-        val fetchPool = Executors.newFixedThreadPool(feeds.size.coerceAtMost(10))
-        val futures = feeds.map { url ->
-            fetchPool.submit<List<String>> {
+        val fetchPool = Executors.newFixedThreadPool(feeds.size.coerceAtMost(16))
+        val completion = ExecutorCompletionService<List<String>>(fetchPool)
+        feeds.forEach { url ->
+            completion.submit<List<String>> {
                 if (FreeOfficialCores.isAborted) return@submit emptyList()
                 try {
                     val req = Request.Builder()
                         .url(url)
-                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) MH-VPN/2.1.6")
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) MH-VPN/2.1.7")
                         .build()
                     client.newCall(req).execute().use { resp ->
                         val body = resp.body?.string()?.trim().orEmpty()
@@ -378,7 +428,7 @@ object AutoConfigHarvester {
                                 .replace("&amp;", "&")
                                 .replace("<br/>", "\n")
                                 .replace("<br>", "\n")
-                            linkExtractRegex.findAll(cleanHtml).map { it.value.trim() }.toList().takeLast(30).reversed()
+                            linkExtractRegex.findAll(cleanHtml).map { it.value.trim() }.toList().takeLast(60).reversed()
                         } else {
                             tryDecodeBase64(body).lines().map { it.trim() }
                         }
@@ -390,25 +440,35 @@ object AutoConfigHarvester {
                                 l.startsWith("vmess://") ||
                                 l.startsWith("ss://") ||
                                 (includeSingBoxOnly && (l.startsWith("hysteria2://") || l.startsWith("hy2://") || l.startsWith("tuic://")))
-                        }.shuffled().take(35)
+                        }.shuffled().take(80)
                     }
                 } catch (_: Throwable) {
                     emptyList()
                 }
             }
         }
-        fetchPool.shutdown()
 
         val perFeedLists = mutableListOf<List<String>>()
-        val fetchDeadline = System.currentTimeMillis() + 5500L
-        for (f in futures) {
-            if (FreeOfficialCores.isAborted) break
+        val fetchDeadline = System.currentTimeMillis() + 9000L
+        var completed = 0
+        var feedsOk = 0
+        while (completed < feeds.size && !FreeOfficialCores.isAborted) {
             val rem = fetchDeadline - System.currentTimeMillis()
-            if (rem <= 0L && perFeedLists.size >= 3) break
-            try {
-                val list = f.get(rem.coerceIn(150L, 4000L), TimeUnit.MILLISECONDS)
-                if (!list.isNullOrEmpty()) perFeedLists.add(list)
-            } catch (_: Throwable) { }
+            if (rem <= 0L) break
+            val future = try {
+                completion.poll(rem, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            } ?: break
+            completed++
+            val list = runCatching { future.get() }.getOrNull()
+            if (!list.isNullOrEmpty()) {
+                perFeedLists.add(list)
+                feedsOk++
+            }
+            val percent = 10 + ((completed * 34) / feeds.size.coerceAtLeast(1))
+            onProgressDetail?.invoke("دریافت فهرست منابع ($completed/${feeds.size})...", percent)
         }
         try { fetchPool.shutdownNow() } catch (_: Throwable) { }
 
@@ -427,7 +487,7 @@ object AutoConfigHarvester {
             if (!addedInRound) break
             round++
         }
-        return links.toList()
+        return FeedFetchResult(links.toList(), feedsOk, feeds.size)
     }
 
     fun rePingExistingServers(servers: List<ServerCandidate>): List<ServerCandidate> {

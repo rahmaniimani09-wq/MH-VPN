@@ -7,6 +7,8 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -63,6 +65,9 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -73,33 +78,32 @@ import java.util.concurrent.atomic.AtomicReference
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        private const val APP_VERSION = "2.1.6"
+        private const val APP_VERSION = "2.1.7"
         private const val TELEGRAM_URL = "https://t.me/mhvpn_official"
         private const val GITHUB_LATEST_API = "https://api.github.com/repos/rahmaniimani09-wq/MH-VPN/releases/latest"
         private const val GITHUB_RELEASES_URL = "https://github.com/rahmaniimani09-wq/MH-VPN/releases"
-        /** فاصلهٔ تازه‌سازی خودکار فهرست سرورها هنگام باز شدن برنامه. */
-        private const val AUTO_REFRESH_INTERVAL_MS = 2 * 60 * 60 * 1000L
+        /** فاصلهٔ تازه‌سازی خودکار فهرست سرورها هنگام باز بودن برنامه. */
+        private const val AUTO_REFRESH_INTERVAL_MS = 10 * 60 * 1000L
+        /** در بازگشت به برنامه، اگر فهرست از این مدت قدیمی‌تر باشد در پس‌زمینه تازه می‌شود. */
+        private const val RESUME_REFRESH_INTERVAL_MS = 3 * 60 * 1000L
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val bgExecutor = Executors.newCachedThreadPool()
+    private val serverRefreshRunning = AtomicBoolean(false)
+    private val backgroundRefreshRunnable = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed) return
+            maybeRefreshServersInBackground(force = false)
+            mainHandler.postDelayed(this, AUTO_REFRESH_INTERVAL_MS)
+        }
+    }
 
     private lateinit var drawerLayout: DrawerLayout
     private lateinit var splashOverlay: LinearLayout
     private lateinit var splashStatusText: TextView
     private lateinit var splashProgress: ProgressBar
-    private var yaldaParticleView: YaldaPomegranateView? = null
-    private var yaldaThemeAtBuild = false
-    private var activityResumed = false
-    private val yaldaBoundaryRunnable = Runnable {
-        if (!activityResumed || isFinishing || isDestroyed) return@Runnable
-        if (YaldaSeasonalTheme.isActive() != yaldaThemeAtBuild) {
-            recreate()
-        } else {
-            scheduleYaldaBoundaryCheck()
-        }
-    }
-
+    private lateinit var btnBellTop: TextView
     private lateinit var tvEngineValue: TextView
     private lateinit var tvServerValue: TextView
     private lateinit var tvStatusMain: TextView
@@ -156,9 +160,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         clearLegacyPersonalData()
+        clearRetiredTunnelData()
         supportActionBar?.hide()
-        yaldaThemeAtBuild = YaldaSeasonalTheme.isActive()
-        val systemBarColor = if (yaldaThemeAtBuild) Color.parseColor("#260C17") else Color.parseColor("#0B0F1A")
+        val systemBarColor = Color.parseColor("#0B0F1A")
         window.statusBarColor = systemBarColor
         window.navigationBarColor = systemBarColor
 
@@ -170,6 +174,7 @@ class MainActivity : AppCompatActivity() {
 
         refreshUiState()
         refreshLogBox()
+        refreshBellBadge()
         runSplashPreload()
     }
 
@@ -181,36 +186,34 @@ class MainActivity : AppCompatActivity() {
         prefs.edit().putBoolean("legacy_personal_data_removed_v1", true).apply()
     }
 
+    private fun clearRetiredTunnelData() {
+        val prefs = getSharedPreferences("mh_vpn_prefs", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("retired_tunnel_data_removed_v1", false)) return
+        getSharedPreferences("mh_vpn_tunnelbear_v1", Context.MODE_PRIVATE).edit().clear().apply()
+        runCatching { java.io.File(noBackupFilesDir, "tunnelbear").deleteRecursively() }
+        prefs.edit().putBoolean("retired_tunnel_data_removed_v1", true).apply()
+    }
+
     override fun onResume() {
         super.onResume()
-        activityResumed = true
-        if (YaldaSeasonalTheme.isActive() != yaldaThemeAtBuild) {
-            recreate()
-            return
-        }
-        scheduleYaldaBoundaryCheck()
         refreshUiState()
+        refreshBellBadge()
+        mainHandler.removeCallbacks(backgroundRefreshRunnable)
+        maybeRefreshServersInBackground(force = false)
+        mainHandler.postDelayed(backgroundRefreshRunnable, AUTO_REFRESH_INTERVAL_MS)
     }
 
     override fun onPause() {
-        activityResumed = false
-        mainHandler.removeCallbacks(yaldaBoundaryRunnable)
+        mainHandler.removeCallbacks(backgroundRefreshRunnable)
         super.onPause()
     }
 
     override fun onDestroy() {
-        mainHandler.removeCallbacks(yaldaBoundaryRunnable)
-        yaldaParticleView?.visibility = View.GONE
+        mainHandler.removeCallbacks(backgroundRefreshRunnable)
         MhVpnService.stateListener = null
         MhVpnService.logListener = null
         stopPulseAnimation()
         super.onDestroy()
-    }
-
-    private fun scheduleYaldaBoundaryCheck() {
-        mainHandler.removeCallbacks(yaldaBoundaryRunnable)
-        val delay = YaldaSeasonalTheme.millisUntilNextBoundary() ?: return
-        mainHandler.postDelayed(yaldaBoundaryRunnable, delay.coerceAtLeast(1L))
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -256,18 +259,6 @@ class MainActivity : AppCompatActivity() {
         drawerLayout.addView(buildNavigationDrawer())
         rootFrame.addView(drawerLayout)
 
-        val pomegranateView = YaldaPomegranateView(this).apply {
-            visibility = if (YaldaSeasonalTheme.isActive()) View.VISIBLE else View.GONE
-        }
-        yaldaParticleView = pomegranateView
-        rootFrame.addView(
-            pomegranateView,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        )
-
         splashOverlay = buildSplashOverlay()
         rootFrame.addView(splashOverlay)
 
@@ -275,7 +266,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildSplashOverlay(): LinearLayout {
-        val yaldaTheme = YaldaSeasonalTheme.isActive()
+        val yaldaTheme = false
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -362,48 +353,107 @@ class MainActivity : AppCompatActivity() {
 
     private fun runSplashPreload() {
         val finished = AtomicBoolean(false)
+        val ownsRefresh = serverRefreshRunning.compareAndSet(false, true)
 
-        val progressAnim = ValueAnimator.ofInt(15, 92).apply {
-            duration = 2200
-            interpolator = DecelerateInterpolator()
-            addUpdateListener { splashProgress.progress = it.animatedValue as Int }
-            start()
-        }
-
-        val dismissSplash = {
-            if (finished.compareAndSet(false, true)) {
-                progressAnim.cancel()
-                splashProgress.progress = 100
-                splashStatusText.text = "آماده اتصال"
-                splashOverlay.animate()
-                    .alpha(0f)
-                    .setDuration(300)
-                    .withEndAction { splashOverlay.visibility = View.GONE }
-                    .start()
+        fun updateSplash(message: String, percent: Int) {
+            mainHandler.post {
+                if (finished.get() || isFinishing || isDestroyed) return@post
+                splashStatusText.text = message
+                splashProgress.progress = percent.coerceIn(0, 100)
             }
         }
 
-        mainHandler.postDelayed({ dismissSplash() }, 2600)
+        fun dismissSplash(finalMessage: String) {
+            mainHandler.post {
+                if (finished.compareAndSet(false, true)) {
+                    splashProgress.progress = 100
+                    splashStatusText.text = finalMessage
+                    splashOverlay.animate()
+                        .alpha(0f)
+                        .setDuration(300)
+                        .withEndAction { splashOverlay.visibility = View.GONE }
+                        .start()
+                }
+            }
+        }
+
+        splashProgress.progress = 2
+        splashStatusText.text = "در حال بررسی فهرست سرورها..."
+        if (!ownsRefresh) {
+            updateSplash("فهرست سرورها در حال به‌روزرسانی است...", 65)
+            mainHandler.postDelayed({ dismissSplash("آماده اتصال") }, 650)
+            return
+        }
 
         bgExecutor.execute {
+            var finalMessage = "آماده اتصال"
             try {
                 FreeOfficialCores.isAborted = false
-                val stale = System.currentTimeMillis() - AutoConfigHarvester.lastHarvestAtMs > AUTO_REFRESH_INTERVAL_MS
+                val stale = AutoConfigHarvester.lastHarvestAtMs <= 0L ||
+                    System.currentTimeMillis() - AutoConfigHarvester.lastHarvestAtMs > RESUME_REFRESH_INTERVAL_MS
                 val refreshNow = AutoConfigHarvester.lastHarvestedList.isEmpty() ||
                     (NetworkSmartAnalyzer.isAutoRefreshEnabled(this@MainActivity) && stale)
                 if (refreshNow) {
-                    AutoConfigHarvester.harvestAndRankServers(
+                    val result = AutoConfigHarvester.harvestAndRankServers(
                         context = this@MainActivity,
                         preferredCountry = "ALL",
                         filterMode = currentEngineFilterMode(),
                         forceRefresh = true,
                         onProgress = { msg ->
-                            mainHandler.post { splashStatusText.text = msg }
+                            mainHandler.post {
+                                if (!finished.get() && !isFinishing && !isDestroyed) {
+                                    splashStatusText.text = msg
+                                }
+                            }
+                        },
+                        onProgressDetail = { msg, percent ->
+                            updateSplash(msg, percent)
                         }
                     )
+                    finalMessage = if (result.isNotEmpty()) {
+                        "✓ ${result.size} سرور برتر آماده شد • ${AutoConfigHarvester.lastHarvestHealthyCount} سرور سالم"
+                    } else {
+                        "فعلاً سروری دریافت نشد؛ منابع بعداً دوباره بررسی می‌شوند"
+                    }
+                } else {
+                    val count = AutoConfigHarvester.lastHarvestedList.size
+                    updateSplash("✓ فهرست سرورها تازه است ($count سرور)", 100)
+                    finalMessage = "آماده اتصال • $count سرور در حافظه"
                 }
-            } catch (_: Throwable) { }
-            mainHandler.postDelayed({ dismissSplash() }, 300)
+            } catch (t: Throwable) {
+                finalMessage = "خطا در دریافت سرورها: ${t.message ?: t.javaClass.simpleName}"
+            } finally {
+                serverRefreshRunning.set(false)
+            }
+            mainHandler.postDelayed({ dismissSplash(finalMessage) }, 350)
+        }
+    }
+
+    private fun maybeRefreshServersInBackground(force: Boolean) {
+        if (isFinishing || isDestroyed) return
+        if (!force && !NetworkSmartAnalyzer.isAutoRefreshEnabled(this)) return
+        val age = System.currentTimeMillis() - AutoConfigHarvester.lastHarvestAtMs
+        val needsRefresh = AutoConfigHarvester.lastHarvestedList.isEmpty() ||
+            AutoConfigHarvester.lastHarvestAtMs <= 0L ||
+            age > RESUME_REFRESH_INTERVAL_MS
+        if (!force && !needsRefresh) return
+        if (!serverRefreshRunning.compareAndSet(false, true)) return
+
+        bgExecutor.execute {
+            try {
+                AutoConfigHarvester.harvestAndRankServers(
+                    context = this@MainActivity,
+                    preferredCountry = "ALL",
+                    filterMode = currentEngineFilterMode(),
+                    forceRefresh = true,
+                    onProgress = { msg ->
+                        MhVpnService.appendLog("🔄 تازه‌سازی سرورها: $msg")
+                    }
+                )
+            } catch (_: Throwable) {
+            } finally {
+                serverRefreshRunning.set(false)
+            }
         }
     }
 
@@ -415,7 +465,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildMainContent(): View {
-        val yaldaTheme = YaldaSeasonalTheme.isActive()
+        val yaldaTheme = false
         val scroll = ScrollView(this).apply {
             layoutParams = DrawerLayout.LayoutParams(
                 DrawerLayout.LayoutParams.MATCH_PARENT,
@@ -480,6 +530,17 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         })
         topBar.addView(titleCol)
+
+        btnBellTop = TextView(this).apply {
+            text = bellLabel()
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = roundedBg(Color.parseColor("#1E293B"), 14, Color.parseColor("#334155"))
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(8) }
+            setOnClickListener { showNewsCenterDialog() }
+        }
+        topBar.addView(btnBellTop)
 
         val btnCountriesTop = TextView(this).apply {
             text = "🌍"
@@ -569,7 +630,6 @@ class MainActivity : AppCompatActivity() {
                     5 -> showFirefoxAccountDialog()
                     WireGuardProfile.MODE -> showWireGuardProfileDialog()
                     PublicWireGuardEngine.MODE -> openWireGuardProfileImport(PublicWireGuardEngine.MODE)
-                    TunnelBearEngine.MODE -> showTunnelBearLoginDialog()
                     WarpWireGuardEngine.MODE -> showWarpCleanIpScanner()
                     6 -> Toast.makeText(this@MainActivity, "Aether به‌صورت خودکار بهترین سرور کلودفلر را اسکن می‌کند.", Toast.LENGTH_SHORT).show()
                     else -> showCountryAndServerDialog()
@@ -593,7 +653,6 @@ class MainActivity : AppCompatActivity() {
                     5 -> showFirefoxAccountDialog()
                     WireGuardProfile.MODE -> showWireGuardProfileDialog()
                     PublicWireGuardEngine.MODE -> openWireGuardProfileImport(PublicWireGuardEngine.MODE)
-                    TunnelBearEngine.MODE -> showTunnelBearLoginDialog()
                     WarpWireGuardEngine.MODE -> showWarpCleanIpScanner()
                     6 -> {
                         if (MhVpnService.currentState == MhVpnService.STATE_CONNECTED) {
@@ -858,11 +917,44 @@ class MainActivity : AppCompatActivity() {
         }
         logCard.addView(tvLogToggle)
 
+        val logActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        logActions.addView(TextView(this).apply {
+            text = "📋 کپی کامل گزارش"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#BFDBFE"))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = roundedBg(Color.parseColor("#0F293D"), 10, Color.parseColor("#0284C7"))
+            setOnClickListener { copyLogsToClipboard() }
+        })
+        logActions.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        })
+        logActions.addView(TextView(this).apply {
+            text = "🧹 پاک کردن"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#FCA5A5"))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = roundedBg(Color.parseColor("#3B1B29"), 10, Color.parseColor("#7F1D1D"))
+            setOnClickListener {
+                MhVpnService.clearLogs()
+                refreshLogBox()
+                Toast.makeText(this@MainActivity, "گزارش پاک شد", Toast.LENGTH_SHORT).show()
+            }
+        })
+        logCard.addView(logActions)
+
         logScrollView = ScrollView(this).apply {
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(135)
+                dp(185)
             ).apply { topMargin = dp(8) }
         }
         tvLogBox = TextView(this).apply {
@@ -870,6 +962,7 @@ class MainActivity : AppCompatActivity() {
             textSize = 11.5f
             setTextColor(Color.parseColor("#CBD5E1"))
             setLineSpacing(dp(3).toFloat(), 1f)
+            setTextIsSelectable(true)
         }
         logScrollView.addView(tvLogBox)
         logCard.addView(logScrollView)
@@ -946,6 +1039,7 @@ class MainActivity : AppCompatActivity() {
 
         addDrawerItem("🚀 انتخاب موتور اتصال") { showAnimatedEngineSelectorDialog() }
         addDrawerItem("🌍 انتخاب کشور و سرورها") { showCountryAndServerDialog() }
+        addDrawerItem("🔔 اخبار و اطلاعیه‌ها") { showNewsCenterDialog() }
         addDrawerItem("🔬 تست اینترنت و پیشنهاد هوشمند") { showSmartDiagnosticsDialog() }
         addDrawerItem("⚙️ تنظیمات") { showSettingsHubDialog() }
         addDrawerItem("🔄 بررسی آپدیت و درباره برنامه") { showAboutAndUpdateDialog() }
@@ -987,10 +1081,6 @@ class MainActivity : AppCompatActivity() {
         ) {
             Toast.makeText(this, "ابتدا فایل .conf سرور WireGuard را وارد کنید.", Toast.LENGTH_LONG).show()
             openWireGuardProfileImport(mode)
-            return
-        } else if (mode == TunnelBearEngine.MODE && !TunnelBearEngine.isLoggedIn(this)) {
-            Toast.makeText(this, "ابتدا ایمیل و رمز حساب TunnelBear را وارد کنید.", Toast.LENGTH_LONG).show()
-            showTunnelBearLoginDialog()
             return
         }
         val prepIntent = VpnService.prepare(this)
@@ -1044,11 +1134,6 @@ class MainActivity : AppCompatActivity() {
             mode == PublicWireGuardEngine.MODE -> PublicWireGuardEngine.load(this)?.let {
                 "Public WireGuard • ${it.endpoint}"
             } ?: "فایل .conf سرور عمومی را وارد کنید"
-            mode == TunnelBearEngine.MODE -> {
-                val email = TunnelBearEngine.getEmail(this)
-                if (email.isNotBlank()) "🐻 TunnelBear: $email • ${TunnelBearEngine.getCountry(this).label}"
-                else "🐻 TunnelBear: وارد نشده (لمس کنید)"
-            }
             pinned != null -> {
                 val latency = if (pinned.pingMs > 0) "TCP ${pinned.pingMs}ms" else "UDP • زمان نامشخص"
                 "سرور انتخابی: ${pinned.country} • $latency"
@@ -1061,7 +1146,6 @@ class MainActivity : AppCompatActivity() {
             6 -> "⚡ اتصال مجدد"
             WarpWireGuardEngine.MODE -> "🔎 اسکن IP تمیز"
             PublicWireGuardEngine.MODE -> "📄 فایل سرور"
-            TunnelBearEngine.MODE -> "🐻 حساب TunnelBear"
             WireGuardProfile.MODE -> "🧱 پروفایل"
             else -> "🔄 سرور بعدی"
         }
@@ -1110,10 +1194,181 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshLogBox() {
+        if (!::tvLogBox.isInitialized) return
         val text = if (MhVpnService.logLines.isEmpty()) "آماده شروع اتصال..."
-        else MhVpnService.logLines.takeLast(40).joinToString("\n")
+        else MhVpnService.logLines.joinToString("\n")
         tvLogBox.text = text
-        logScrollView.post { logScrollView.fullScroll(View.FOCUS_DOWN) }
+        if (::logScrollView.isInitialized && logsExpanded) {
+            logScrollView.post { logScrollView.fullScroll(View.FOCUS_DOWN) }
+        }
+    }
+
+    private fun copyLogsToClipboard() {
+        val allLogs = if (MhVpnService.logLines.isEmpty()) "گزارشی برای کپی وجود ندارد."
+        else MhVpnService.logLines.joinToString("\n")
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("MH VPN connection log", allLogs))
+        Toast.makeText(this, "${MhVpnService.logLines.size} خط گزارش کپی شد", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun bellLabel(): String {
+        val unread = NewsCenter.load(this).size
+        return if (unread > 0) "🔔$unread" else "🔔"
+    }
+
+    private fun refreshBellBadge() {
+        if (::btnBellTop.isInitialized) btnBellTop.text = bellLabel()
+    }
+
+    private fun showNewsCenterDialog() {
+        val items = NewsCenter.load(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(18), dp(16), dp(18), dp(14))
+            background = roundedBg(Color.parseColor("#131B2E"), 22, Color.parseColor("#334155"))
+        }
+        root.addView(TextView(this).apply {
+            text = "🔔 اخبار و اطلاعیه‌های من"
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, 0, dp(6))
+        })
+        root.addView(TextView(this).apply {
+            text = "خبرها فقط روی همین گوشی ذخیره می‌شوند؛ برای هر تعداد خبر دلخواه، + را بزنید."
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, 0, 0, dp(10))
+        })
+
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        fun renderItems() {
+            list.removeAllViews()
+            val current = NewsCenter.load(this@MainActivity)
+            if (current.isEmpty()) {
+                list.addView(TextView(this@MainActivity).apply {
+                    text = "هنوز خبری اضافه نکرده‌اید."
+                    textSize = 13f
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    gravity = Gravity.CENTER
+                    setPadding(dp(8), dp(24), dp(8), dp(24))
+                })
+            }
+            current.forEach { item ->
+                val card = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(12), dp(11), dp(12), dp(10))
+                    background = roundedBg(Color.parseColor("#1B253B"), 14, Color.parseColor("#2E3B55"))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(8) }
+                }
+                card.addView(TextView(this@MainActivity).apply {
+                    text = item.title
+                    textSize = 14f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.WHITE)
+                })
+                if (item.body.isNotBlank()) {
+                    card.addView(TextView(this@MainActivity).apply {
+                        text = item.body
+                        textSize = 12f
+                        setTextColor(Color.parseColor("#CBD5E1"))
+                        setPadding(0, dp(4), 0, dp(5))
+                    })
+                }
+                card.addView(TextView(this@MainActivity).apply {
+                    text = SimpleDateFormat("yyyy/MM/dd  HH:mm", Locale.getDefault()).format(Date(item.createdAt)) + "     حذف"
+                    textSize = 10.5f
+                    setTextColor(Color.parseColor("#FCA5A5"))
+                    setOnClickListener {
+                        NewsCenter.remove(this@MainActivity, item.id)
+                        renderItems()
+                        refreshBellBadge()
+                    }
+                })
+                list.addView(card)
+            }
+        }
+        renderItems()
+        val listScroll = ScrollView(this).apply {
+            addView(list)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(330)
+            )
+        }
+        root.addView(listScroll)
+
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        val dialog = AlertDialog.Builder(this).setView(root).create()
+        actions.addView(TextView(this).apply {
+            text = "＋ افزودن خبر"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = roundedBg(Color.parseColor("#4338CA"), 12, Color.parseColor("#6366F1"))
+            setOnClickListener { showAddNewsDialog { renderItems(); refreshBellBadge() } }
+        })
+        actions.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        actions.addView(TextView(this).apply {
+            text = "بستن"
+            textSize = 13f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener { dialog.dismiss() }
+        })
+        root.addView(actions)
+        dialog.show()
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.92).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
+    private fun showAddNewsDialog(onSaved: () -> Unit) {
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }
+        val titleInput = EditText(this).apply {
+            hint = "عنوان خبر (اختیاری)"
+            textSize = 14f
+            setSingleLine(true)
+        }
+        val bodyInput = EditText(this).apply {
+            hint = "متن خبر یا اطلاعیه"
+            textSize = 13f
+            minLines = 3
+            maxLines = 6
+            gravity = Gravity.TOP
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        form.addView(titleInput)
+        form.addView(bodyInput)
+        AlertDialog.Builder(this)
+            .setTitle("افزودن خبر")
+            .setView(form)
+            .setPositiveButton("ذخیره") { _, _ ->
+                val saved = NewsCenter.add(this, titleInput.text.toString(), bodyInput.text.toString())
+                if (saved != null) {
+                    onSaved()
+                    Toast.makeText(this, "خبر ذخیره شد", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("لغو", null)
+            .show()
     }
 
     private fun updateConnectRingColor(color: Int) {
@@ -1278,8 +1533,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         val engines = listOf(
-            Triple(5, "🦊 Firefox VPN", "تونل اختصاصی موزیلا • نیاز به ورود به حساب Firefox"),
-            Triple(TunnelBearEngine.MODE, "🐻 OpenVPN سازگار", "اتصال غیررسمی با حساب TunnelBear • ۱۲ میزبان • ابتدا هشدار امنیتی را بخوانید"),
+            Triple(5, "🦊 Firefox VPN", "تونل موزیلا • نیاز به ورود به حساب Firefox"),
             Triple(WarpWireGuardEngine.MODE, "🌐 WARP over WireGuard", "ثبت دستگاه کلودفلر • اسکن و آزمون خودکار IPهای تمیز"),
             Triple(6, "⚡ Aether (WARP واقعی)", "هسته مستقل و مستقیم کلودفلر با عبور از DPI (بدون سرور شلوغ عمومی)"),
             Triple(0, "Psiphon", "پایدار و همه‌کاره برای استفاده روزمره، وب‌گردی و اینستاگرام"),
@@ -1498,7 +1752,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         root.addView(TextView(this).apply {
-            text = "⚙️ تنظیمات و موتورهای اختصاصی"
+            text = "⚙️ تنظیمات و موتورها"
             textSize = 17.5f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
@@ -1524,7 +1778,7 @@ class MainActivity : AppCompatActivity() {
                 typeface = Typeface.DEFAULT_BOLD
             })
             addView(TextView(this@MainActivity).apply {
-                text = if (fxLoggedIn) "🟢 وارد شده: ${fxEmail.ifBlank { "حساب فعال" }}" else "تونل اختصاصی موزیلا • ورود مستقیم با مرورگر درون برنامه"
+                text = if (fxLoggedIn) "🟢 وارد شده: ${fxEmail.ifBlank { "حساب فعال" }}" else "تونل موزیلا • ورود مستقیم با مرورگر درون برنامه"
                 textSize = 11.8f
                 setTextColor(if (fxLoggedIn) Color.parseColor("#34D399") else Color.parseColor("#CBD5E1"))
                 setPadding(0, dp(4), 0, dp(10))
@@ -2513,8 +2767,7 @@ class MainActivity : AppCompatActivity() {
             SettingEntry("↻", "تازه‌سازی سرورها", "به‌روزرسانی خودکار فهرست سرورها") { showAutoRefreshDialog() },
             SettingEntry("◖))", "لرزش و صدای اتصال", "تنظیم بازخورد هنگام اتصال و قطع") { showFeedbackSettingsDialog() },
             SettingEntry("⚙", "موتورها و DNS", "Firefox، DNSTT و تنظیمات DNS") { showModernSettingsDialog() },
-            SettingEntry("🧱", "پروفایل WireGuard", "انتخاب یا حذف فایل .conf شخصی") { showWireGuardProfileDialog() },
-            SettingEntry("🐻", "حساب TunnelBear", "ایمیل، رمز و انتخاب کشور سرور") { showTunnelBearLoginDialog() }
+            SettingEntry("🧱", "پروفایل WireGuard", "انتخاب یا حذف فایل .conf شخصی") { showWireGuardProfileDialog() }
         )
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -3357,10 +3610,6 @@ class MainActivity : AppCompatActivity() {
         dialog.setContentView(root)
         dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.90).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
         dialog.show()
-    }
-
-    private fun showTunnelBearLoginDialog() {
-        TunnelBearAccountScreen(this).show()
     }
 
     private fun showToggleDialog(

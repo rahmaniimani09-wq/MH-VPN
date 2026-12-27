@@ -205,12 +205,12 @@ object FreeOfficialCores {
         }
 
         val attempted = HashSet<String>()
-        for ((idx, cand) in candidates.take(12).withIndex()) {
+        for ((idx, cand) in candidates.take(18).withIndex()) {
             if (isAborted) return -1
             if (!attempted.add("${cand.host}:${cand.port}")) continue
             if (AutoConfigHarvester.isDead(cand)) continue
             if (!SingBoxConfigBuilder.isSupportedUri(cand.rawUri)) continue
-            onLog("تست سرور تازهٔ توربو #${idx + 1}: ${cand.country}...")
+            onLog("تست سرور تازهٔ توربو #${idx + 1}: ${cand.country} • ${candidateLatency(cand)}...")
             val port = trySingleSingBoxCandidate(context, cand, prefs, poolPrefKey, strictSpeed = (idx < 4), onLog = onLog, adBlock = adBlock)
             if (port > 0) {
                 AutoConfigHarvester.markAlive(cand, context)
@@ -553,7 +553,7 @@ object FreeOfficialCores {
             forceRefresh = true,
             onProgress = onLog
         )
-        for ((idx, cand) in candidates.take(12).withIndex()) {
+        for ((idx, cand) in candidates.take(18).withIndex()) {
             if (isAborted) return -1
             if (!attempted.add("${cand.host}:${cand.port}") || AutoConfigHarvester.isDead(cand)) continue
             onLog("تست سرور تازه #${idx + 1}: ${cand.country} • ${candidateLatency(cand)}...")
@@ -575,7 +575,7 @@ object FreeOfficialCores {
                 forceRefresh = true,
                 onProgress = onLog
             )
-            for ((idx, cand) in fresh.take(8).withIndex()) {
+            for ((idx, cand) in fresh.take(14).withIndex()) {
                 if (isAborted) return -1
                 if (!attempted.add("${cand.host}:${cand.port}") || AutoConfigHarvester.isDead(cand)) continue
                 onLog("تست سرور جایگزین #${idx + 1}: ${cand.country}...")
