@@ -78,7 +78,16 @@
 
 CI، Hev را از OnionHop commit `79dc3b648a44d0088a382f4268e3a4f1d9b125ae` با NDK می‌سازد و bundleهای Tor را با fingerprint امضای `EF6E286DDA85EA2A4BA7DE684E2C6E8793298290` و checksum ثابت می‌سنجد. فهرست bridge اولیه از همان commit می‌آید؛ برای بازسازی Tor، `bash scripts/fetch-tor.sh` را اجرا کنید.
 
-APKهای CI فقط artifact آزمایشی‌اند و با کلید debug خودکار امضا می‌شوند؛ برای به‌روزرسانی نسخه‌های نصب‌شده مناسب نیستند. کلید و گذرواژهٔ امضای تاریخی در تاریخچهٔ مخزن افشا شده‌اند، بنابراین workflow عمداً آن‌ها را بازیابی نمی‌کند و Release موجود `v2.1.7` را جایگزین نمی‌کند. سازگاری امضای APKهای نصب‌شده حل‌نشده است.
+ساخت عادی CI فقط artifact آزمایشی با امضای debug می‌دهد و برای نصب روی نسخه‌های قبلی مناسب نیست. برای انتشار مجدد در Release موجود `v2.1.7`، workflow را دستی با گزینهٔ `publish_release` اجرا کنید؛ دو APK امضاشده با کلید تازه به‌عنوان assetهای جداگانهٔ `-reissued` اضافه می‌شوند و APK فعلی جایگزین نمی‌شود. نام نسخه و کد برنامه همچنان `2.1.7` و `2107` می‌مانند.
+
+کلید امضای تاریخی در تاریخچهٔ مخزن افشا شده و عمداً استفاده نمی‌شود. روی رایانه‌ای با JDK یک keystore تازه بسازید و نسخهٔ پشتیبان امن و آفلاین آن را نگه دارید:
+
+```sh
+keytool -genkeypair -v -keystore mh-vpn-release.jks -storetype JKS -alias mhvpn-release -keyalg RSA -keysize 3072 -validity 10000
+base64 < mh-vpn-release.jks | tr -d '\n'
+```
+
+در GitHub، بخش `Settings > Secrets and variables > Actions`، این secrets را تعریف کنید: `ANDROID_KEYSTORE_BASE64` (خروجی base64)، `ANDROID_KEYSTORE_PASSWORD`، `ANDROID_KEY_ALIAS` (مقدار `mhvpn-release`) و `ANDROID_KEY_PASSWORD`. فایل keystore یا رمزها را به مخزن اضافه نکنید و در چت نفرستید. فقط پس از تعریف secrets، در Actions گزینهٔ `Build MH VPN v2.1.7` را با `publish_release` اجرا کنید. این APK با گواهی تازه امضا می‌شود؛ برای نصب باید نسخهٔ قبلی حذف شود و نصب تمیز انجام شود.
 
 ## مجوز
 این پروژه تحت مجوز **GNU Affero General Public License v3.0** منتشر می‌شود (فایل `LICENSE`). شرط‌های انتساب تکمیلی طبق بند ۷ همین مجوز در فایل `NOTICE` آمده‌اند.

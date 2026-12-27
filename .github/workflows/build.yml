@@ -6,6 +6,12 @@ on:
       - main
       - master
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Sign fresh-install APKs and add them to the existing v2.1.7 Release
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -294,7 +300,33 @@ jobs:
           "$SINGBOX_CHECK" check -c /tmp/sb/wireguard-probes.json
           ls -lh app/src/main/jniLibs/arm64-v8a/ app/src/main/jniLibs/armeabi-v7a/
 
+      - name: Prepare release signing keystore
+        if: ${{ inputs.publish_release }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing required GitHub Actions secret: $name"
+              exit 1
+            fi
+          done
+          KEYSTORE_PATH="$RUNNER_TEMP/mh-vpn-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+
       - name: Build Release APK
+        env:
+          PUBLISH_SIGNED_RELEASE: ${{ inputs.publish_release && 'true' || 'false' }}
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/mh-vpn-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle assembleRelease --stacktrace
 
       - name: Verify split APK contents
@@ -341,14 +373,66 @@ jobs:
           done
 
       - name: Name test-only ABI APKs
+        if: ${{ !inputs.publish_release }}
         run: |
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk MH-VPN-v2.1.7-arm64-v8a-test-only.apk
           cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk MH-VPN-v2.1.7-armeabi-v7a-test-only.apk
 
       - name: Upload test-only APK artifacts
+        if: ${{ !inputs.publish_release }}
         uses: actions/upload-artifact@v4
         with:
           name: MH-VPN-v2.1.7-test-only-debug-signed
           path: |
             MH-VPN-v2.1.7-arm64-v8a-test-only.apk
             MH-VPN-v2.1.7-armeabi-v7a-test-only.apk
+
+      - name: Verify signed reissue APKs
+        if: ${{ inputs.publish_release }}
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --verbose app/build/outputs/apk/release/app-arm64-v8a-release.apk
+          "$APKSIGNER" verify --verbose app/build/outputs/apk/release/app-armeabi-v7a-release.apk
+
+      - name: Name signed reissue APKs
+        if: ${{ inputs.publish_release }}
+        run: |
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk MH-VPN-v2.1.7-reissued-arm64-v8a.apk
+          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk MH-VPN-v2.1.7-reissued-armeabi-v7a.apk
+
+      - name: Upload signed reissue APKs for Release job
+        if: ${{ inputs.publish_release }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: MH-VPN-v2.1.7-reissued
+          path: |
+            MH-VPN-v2.1.7-reissued-arm64-v8a.apk
+            MH-VPN-v2.1.7-reissued-armeabi-v7a.apk
+
+  publish:
+    name: Append signed APKs to the existing v2.1.7 Release
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download signed reissue APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: MH-VPN-v2.1.7-reissued
+          path: dist
+
+      - name: Append APK assets without replacing the existing release file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: v2.1.7
+        run: |
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          gh release upload "$RELEASE_TAG" \
+            dist/MH-VPN-v2.1.7-reissued-arm64-v8a.apk \
+            dist/MH-VPN-v2.1.7-reissued-armeabi-v7a.apk \
+            --repo "$GITHUB_REPOSITORY"

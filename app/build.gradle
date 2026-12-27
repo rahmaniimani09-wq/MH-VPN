@@ -3,7 +3,29 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+def publishSignedRelease = System.getenv('PUBLISH_SIGNED_RELEASE') == 'true'
+def releaseKeystorePath = System.getenv('ANDROID_KEYSTORE_PATH')
+def releaseKeystorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+def releaseKeyAlias = System.getenv('ANDROID_KEY_ALIAS')
+def releaseKeyPassword = System.getenv('ANDROID_KEY_PASSWORD')
+def releaseSigningConfigured = [releaseKeystorePath, releaseKeystorePassword, releaseKeyAlias, releaseKeyPassword]
+    .every { it != null && !it.isBlank() }
+if (publishSignedRelease && !releaseSigningConfigured) {
+    throw new GradleException('Release publishing requires all Android signing secrets.')
+}
+
 android {
+    signingConfigs {
+        if (releaseSigningConfigured) {
+            create('reissue') {
+                storeFile file(releaseKeystorePath)
+                storePassword releaseKeystorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
     namespace 'com.mhvpn.app'
     compileSdk 34
 
@@ -29,7 +51,7 @@ android {
         release {
             minifyEnabled true
             shrinkResources true
-            signingConfig signingConfigs.debug
+            signingConfig (publishSignedRelease ? signingConfigs.getByName('reissue') : signingConfigs.debug)
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         debug {
