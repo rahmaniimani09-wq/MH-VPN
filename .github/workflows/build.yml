@@ -318,7 +318,18 @@ jobs:
                  "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libtunnelbear.so"
 
       - name: Build Release APK
-        run: gradle assembleRelease --stacktrace
+        shell: bash
+        run: |
+          set +e
+          gradle assembleRelease --stacktrace --console=plain > /tmp/gradle-build.log 2>&1
+          build_status=$?
+          if [ "$build_status" -ne 0 ]; then
+            echo "=== Compiler/build diagnostics ==="
+            grep -E '(^e: |^w: |error:|Unresolved reference|Compilation error|What went wrong:)' /tmp/gradle-build.log | tail -n 80 || true
+            echo "=== Build failure tail ==="
+            tail -n 35 /tmp/gradle-build.log
+          fi
+          exit "$build_status"
 
       - name: Verify required engine cores are packaged
         shell: bash
