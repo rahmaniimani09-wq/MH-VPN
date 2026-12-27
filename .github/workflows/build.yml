@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: Sign fresh-install APKs and add them to the existing v2.1.7 Release
+        description: Sign one universal fresh-install APK and publish it in the existing v2.1.7 Release
         required: true
         type: boolean
         default: false
@@ -328,11 +328,12 @@ jobs:
           ANDROID_SIGNING_PASSWORD: ${{ inputs.publish_release && secrets.ANDROID_SIGNING_PASSWORD || '' }}
         run: gradle assembleRelease --stacktrace
 
-      - name: Verify split APK contents
+      - name: Verify universal APK contents
         shell: bash
         run: |
           set -euo pipefail
           APK_DIR="app/build/outputs/apk/release"
+          APK="$APK_DIR/app-release.apk"
           if [ ! -s app/libs/libv2ray.aar ]; then
             echo "::error::libv2ray.aar is missing; refusing to upload an APK without the Xray core."
             exit 1
@@ -343,13 +344,18 @@ jobs:
             exit 1
           fi
           for abi in arm64-v8a armeabi-v7a; do
-            APK="$APK_DIR/app-$abi-release.apk"
-            test -s "$APK"
-            unzip -tq "$APK"
-            unzip -Z1 "$APK" > /tmp/mh-vpn-apk-files.txt
+            if ! grep -Eq "^jni/$abi/[^/]+\.so$" /tmp/xray-cores.txt; then
+              echo "::error::libv2ray.aar is missing Xray cores for $abi."
+              exit 1
+            fi
+          done
+          test -s "$APK"
+          unzip -tq "$APK"
+          unzip -Z1 "$APK" > /tmp/mh-vpn-apk-files.txt
+          for abi in arm64-v8a armeabi-v7a; do
             for core in libsingbox.so libaether.so libhev-socks5-tunnel.so libTor.so libLyrebird.so; do
               if ! grep -Fxq "lib/$abi/$core" /tmp/mh-vpn-apk-files.txt; then
-                echo "::error::Test APK is missing $core for $abi."
+                echo "::error::Universal APK is missing $core for $abi."
                 exit 1
               fi
             done
@@ -358,73 +364,63 @@ jobs:
                 echo "::warning::Optional engine $core is missing for $abi."
               fi
             done
-            grep -Fxq "assets/tor/geoip" /tmp/mh-vpn-apk-files.txt
-            grep -Fxq "assets/tor/bridges/builtin.txt" /tmp/mh-vpn-apk-files.txt
             while IFS= read -r entry; do
               core_abi="${entry#jni/}"; core_abi="${core_abi%%/*}"
               core="${entry##*/}"
               if [ "$core_abi" = "$abi" ] && ! grep -Fxq "lib/$abi/$core" /tmp/mh-vpn-apk-files.txt; then
-                echo "::error::Test APK is missing Xray core $core for $abi."
+                echo "::error::Universal APK is missing Xray core $core for $abi."
                 exit 1
               fi
             done < /tmp/xray-cores.txt
-            ls -lh "$APK"
           done
+          grep -Fxq "assets/tor/geoip" /tmp/mh-vpn-apk-files.txt
+          grep -Fxq "assets/tor/bridges/builtin.txt" /tmp/mh-vpn-apk-files.txt
+          ls -lh "$APK"
 
-      - name: Name test-only ABI APKs
+      - name: Name test-only universal APK
         if: ${{ !inputs.publish_release }}
-        run: |
-          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk MH-VPN-v2.1.7-arm64-v8a-test-only.apk
-          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk MH-VPN-v2.1.7-armeabi-v7a-test-only.apk
+        run: cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.1.7-universal-test-only.apk
 
-      - name: Upload test-only APK artifacts
+      - name: Upload test-only APK artifact
         if: ${{ !inputs.publish_release }}
         uses: actions/upload-artifact@v4
         with:
-          name: MH-VPN-v2.1.7-test-only-debug-signed
-          path: |
-            MH-VPN-v2.1.7-arm64-v8a-test-only.apk
-            MH-VPN-v2.1.7-armeabi-v7a-test-only.apk
+          name: MH-VPN-v2.1.7-universal-test-only-debug-signed
+          path: MH-VPN-v2.1.7-universal-test-only.apk
 
-      - name: Verify signed reissue APKs
+      - name: Verify signed universal APK
         if: ${{ inputs.publish_release }}
         run: |
-          set -euo pipefail
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
-          "$APKSIGNER" verify --verbose app/build/outputs/apk/release/app-arm64-v8a-release.apk
-          "$APKSIGNER" verify --verbose app/build/outputs/apk/release/app-armeabi-v7a-release.apk
+          "$APKSIGNER" verify --verbose app/build/outputs/apk/release/app-release.apk
 
-      - name: Name signed reissue APKs
+      - name: Name signed universal reissue APK
         if: ${{ inputs.publish_release }}
-        run: |
-          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk MH-VPN-v2.1.7-reissued-arm64-v8a.apk
-          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk MH-VPN-v2.1.7-reissued-armeabi-v7a.apk
+        run: cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.1.7-reissued-universal.apk
 
-      - name: Upload signed reissue APKs for Release job
+      - name: Upload signed universal reissue APK for Release job
         if: ${{ inputs.publish_release }}
         uses: actions/upload-artifact@v4
         with:
-          name: MH-VPN-v2.1.7-reissued
-          path: |
-            MH-VPN-v2.1.7-reissued-arm64-v8a.apk
-            MH-VPN-v2.1.7-reissued-armeabi-v7a.apk
+          name: MH-VPN-v2.1.7-reissued-universal
+          path: MH-VPN-v2.1.7-reissued-universal.apk
 
   publish:
-    name: Append signed APKs to the existing v2.1.7 Release
+    name: Publish one universal APK to the existing v2.1.7 Release
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Download signed reissue APKs
+      - name: Download signed universal reissue APK
         uses: actions/download-artifact@v4
         with:
-          name: MH-VPN-v2.1.7-reissued
+          name: MH-VPN-v2.1.7-reissued-universal
           path: dist
 
-      - name: Append APK assets without replacing the existing release file
+      - name: Replace split reissue assets with one universal APK
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: v2.1.7
@@ -432,6 +428,14 @@ jobs:
           set -euo pipefail
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           gh release upload "$RELEASE_TAG" \
-            dist/MH-VPN-v2.1.7-reissued-arm64-v8a.apk \
-            dist/MH-VPN-v2.1.7-reissued-armeabi-v7a.apk \
-            --repo "$GITHUB_REPOSITORY"
+            dist/MH-VPN-v2.1.7-reissued-universal.apk \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          for old_asset in \
+            MH-VPN-v2.1.7-reissued-arm64-v8a.apk \
+            MH-VPN-v2.1.7-reissued-armeabi-v7a.apk; do
+            if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --json assets --jq '.assets[].name' | grep -Fxq "$old_asset"; then
+              gh release delete-asset "$RELEASE_TAG" "$old_asset" \
+                --repo "$GITHUB_REPOSITORY" --yes
+            fi
+          done

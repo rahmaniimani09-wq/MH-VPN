@@ -20,7 +20,7 @@
 - **مسدودسازی تبلیغ:** دامنه‌های شناخته‌شدهٔ تبلیغات ویدئویی و شبکه‌های تبلیغاتی مسدود می‌شوند و دامنه‌های Telegram صریحاً از قواعد مسدودسازی مستثنا هستند. تبلیغات first-party که از دامنهٔ خودِ ویدئو می‌آیند با فیلتر دامنه‌ای قابل‌حذف مطمئن نیستند.
 - **Tor با منبع قابل‌راستی‌آزمایی:** Tor Browser 16.0.4 و lyrebird از bundleهای امضاشده و checksum-دار Tor Project دریافت می‌شوند؛ Hev 2.21.0 با وصله‌های OnionHop از commit ثابت ساخته می‌شود
 - **سخت‌سازی شبکه:** پشتیبان‌گیری Android غیرفعال، cleartext شبکه به‌طور پیش‌فرض مسدود و پل Firefox WebView به origin امن محدود شده است
-- **APKهای کوچک‌تر:** CI یک APK جدا برای `arm64-v8a` و یک APK برای `armeabi-v7a` می‌سازد تا هر دستگاه فقط فایل‌های ABI خودش را دریافت کند
+- **یک APK برای دستگاه‌های ARM:** یک APK یونیورسال شامل کتابخانه‌های `arm64-v8a` و `armeabi-v7a` ساخته می‌شود؛ اندروید معماری مناسب دستگاه را خودش انتخاب می‌کند
 - **حذف حالت OpenVPN غیررسمی:** موتور و صفحهٔ ورود مربوطه حذف شده‌اند؛ اطلاعات حساب قدیمی و فایل‌های موقت آن هنگام نخستین اجرا پاک می‌شوند
 - **هسته‌های ثابت و قابل‌بررسی:** Xray، sing-box و داده‌های Geo با نسخه و checksum ثابت دریافت و کانفیگ‌های endpoint در CI اعتبارسنجی می‌شوند
 
@@ -70,7 +70,7 @@
 - `app/src/main/java/com/mhvpn/app/LanShareServer.kt` — پروکسی محلی برای اشتراک اینترنت VPN
 - `app/src/main/java/com/mhvpn/app/WireGuardProfile.kt` — خواندن پروفایل `.conf` و ساخت کانفیگ WireGuard
 - `app/src/main/java/com/mhvpn/app/MhVpnTileService.kt` — کاشی تنظیمات سریع اندروید
-- `.github/workflows/` — دریافت و بررسی وابستگی‌ها، ساخت هسته‌ها و APKهای جداگانهٔ ABI
+- `.github/workflows/` — دریافت و بررسی وابستگی‌ها، ساخت هسته‌ها و یک APK یونیورسال
 - `scripts/fetch-tor.sh` — دریافت bundleهای Tor Browser با بررسی امضای Tor Project و SHA-256
 - `licenses/` — متن مجوز OnionHop و Hev؛ مجوزهای Tor Browser در `app/src/main/assets/licenses/tor/` از bundle رسمی می‌آیند
 
@@ -80,7 +80,7 @@ CI، Hev را از OnionHop commit `79dc3b648a44d0088a382f4268e3a4f1d9b125ae` ب
 
 ساخت عادی CI همچنان APK آزمایشی debug می‌دهد. کلید انتشار تازه با RSA-3072 ساخته می‌شود؛ secret تصادفی ۲۵۶بیتی در GitHub Actions نگه‌داری می‌شود و keystore فقط به‌شکل رمز‌شده با AES-256 در asset جداگانهٔ Release قرار می‌گیرد. فایل keystore خام نه در مخزن ثبت می‌شود و نه در log/artifact قرار می‌گیرد.
 
-برای مقداردهی یک‌باره، در Actions گزینهٔ `Initialize MH VPN release signing key` را اجرا کنید. سپس `Build MH VPN v2.1.7` را با `publish_release` اجرا کنید؛ دو APK امضاشده با کلید پایدار به Release `v2.1.7` اضافه می‌شوند و APK قبلی جایگزین نمی‌شود. `versionName` و `versionCode` همچنان `2.1.7` و `2107` هستند. چون کلید امضا عوض می‌شود، نصب‌های قبلی باید حذف و نسخهٔ جدید تمیز نصب شود؛ از آن پس workflowهای انتشار از همین کلید استفاده می‌کنند.
+برای مقداردهی یک‌باره، در Actions گزینهٔ `Initialize MH VPN release signing key` را اجرا کنید. سپس `Build MH VPN v2.1.7` را با `publish_release` اجرا کنید؛ یک APK یونیورسال شامل هر دو ABI با کلید پایدار به Release `v2.1.7` اضافه می‌شود و APK اصلی قبلی دست‌نخورده می‌ماند. نسخه همچنان `2.1.7` و `versionCode` برابر `2107` است. به‌دلیل تغییر کلید امضا، نصب‌های پیش از کلید جدید نیاز به حذف و نصب تمیز دارند؛ از آن پس همین کلید در انتشارهای بعدی استفاده می‌شود.
 
 ## مجوز
 این پروژه تحت مجوز **GNU Affero General Public License v3.0** منتشر می‌شود (فایل `LICENSE`). شرط‌های انتساب تکمیلی طبق بند ۷ همین مجوز در فایل `NOTICE` آمده‌اند.
