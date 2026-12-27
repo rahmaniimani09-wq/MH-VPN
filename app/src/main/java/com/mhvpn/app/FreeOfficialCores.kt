@@ -719,8 +719,8 @@ object FreeOfficialCores {
             .build()
 
         val testUrls = listOf(
-            "http://connectivitycheck.gstatic.com/generate_204",
-            "http://cp.cloudflare.com/generate_204"
+            "https://connectivitycheck.gstatic.com/generate_204",
+            "https://cp.cloudflare.com/generate_204"
         )
         for (url in testUrls) {
             if (isAborted) return -1L

@@ -22,7 +22,7 @@ object FirefoxVpnEngine {
     private const val PREFS_NAME = "mh_vpn_firefox_prefs"
     private const val KEY_EMAIL = "fxa_email"
 
-    private const val DASHBOARD_HOST = "127.0.0.1"
+    private const val DASHBOARD_HOST = "localhost"
     private const val DASHBOARD_PORT = 10820
     private const val DASHBOARD_BASE = "http://$DASHBOARD_HOST:$DASHBOARD_PORT"
     const val DEFAULT_SOCKS_PORT = 10810

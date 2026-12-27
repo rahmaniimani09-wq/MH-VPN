@@ -23,7 +23,7 @@ object AdBlock {
     }
 
     /** دامنه‌های پرتکرار تبلیغاتی و ردیاب که در بیشتر شبکه‌های تبلیغاتی دیده می‌شوند. */
-    val DOMAINS: List<String> = listOf(
+    private val BASE_DOMAINS: List<String> = listOf(
         "doubleclick.net",
         "googleadservices.com",
         "googlesyndication.com",
@@ -131,4 +131,47 @@ object AdBlock {
         "yieldmo.com",
         "zemanta.com"
     )
+
+    /** شبکه‌های شناخته‌شدهٔ تبلیغات ویدئویی؛ دامنه‌های میزبان خودِ ویدئو عمداً در فهرست نیستند. */
+    private val VIDEO_AD_DOMAINS = listOf(
+        "freewheel.tv",
+        "fwmrm.net",
+        "spotx.tv",
+        "springserve.com",
+        "innovid.com",
+        "aniview.com",
+        "smartclip.net",
+        "vidoomy.com",
+        "lkqd.net",
+        "lkqd.com",
+        "yume.com",
+        "admanmedia.com",
+        "adview.com",
+        "videoadex.com",
+        "video.unrulymedia.com"
+    )
+
+    /** دامنه‌های تلگرام از قواعد مسدودسازی مستثنا هستند. */
+    val TELEGRAM_EXCLUDED_DOMAINS: List<String> = listOf(
+        "t.me",
+        "telegram.org",
+        "telegram.me",
+        "telegram.dog",
+        "telegram.space",
+        "telegram-cdn.org",
+        "telesco.pe",
+        "telegra.ph",
+        "graph.org"
+    )
+
+    val BLOCKED_DOMAINS: List<String> = (BASE_DOMAINS + VIDEO_AD_DOMAINS)
+        .filterNot { candidate ->
+            TELEGRAM_EXCLUDED_DOMAINS.any { excluded ->
+                candidate == excluded || candidate.endsWith(".$excluded")
+            }
+        }
+        .distinct()
+
+    /** Alias retained for callers from older versions. */
+    val DOMAINS: List<String> get() = BLOCKED_DOMAINS
 }

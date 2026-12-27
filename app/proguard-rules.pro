@@ -12,9 +12,5 @@
 -keep class ca.psiphon.** { *; }
 -dontwarn ca.psiphon.**
 
-# Keep HevSocks5Tunnel JNI bridge
--keep class hev.htproxy.** { *; }
--dontwarn hev.htproxy.**
-
-# Keep MH VPN App components
--keep class com.mhvpn.app.** { *; }
+# JNI names must match the patched Hev library built from OnionHop.
+-keep class io.github.center2055.onionhop.hev.TProxyService { *; }

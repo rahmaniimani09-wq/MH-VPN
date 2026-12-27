@@ -124,9 +124,15 @@ object SingBoxConfigBuilder {
                 put("ip_cidr", JSONArray().put("10.10.34.0/24").put("2001:4188:2:600::/64"))
                 put("outbound", "block-out")
             })
+            put(JSONObject().apply {
+                put("domain_suffix", JSONArray().apply {
+                    for (domain in AdBlock.TELEGRAM_EXCLUDED_DOMAINS) put(domain)
+                })
+                put("outbound", "proxy-out")
+            })
             if (adblock) {
                 val adDomains = JSONArray()
-                for (domain in AdBlock.DOMAINS) adDomains.put(domain)
+                for (domain in AdBlock.BLOCKED_DOMAINS) adDomains.put(domain)
                 put(JSONObject().apply {
                     put("domain_suffix", adDomains)
                     put("outbound", "block-out")

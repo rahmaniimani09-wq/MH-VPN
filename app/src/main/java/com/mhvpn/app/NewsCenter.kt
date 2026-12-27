@@ -1,78 +1,93 @@
 package com.mhvpn.app
 
-import android.content.Context
-import org.json.JSONArray
-import org.json.JSONObject
+import android.text.Html
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
+import java.time.Instant
+import java.util.concurrent.TimeUnit
 
-/** مرکز محلی اخبار و اطلاعیه‌های دلخواه کاربر. */
+/** Read-only news feed from the public MH VPN Telegram channel. */
 object NewsCenter {
 
     data class Item(
         val id: Long,
-        val title: String,
         val body: String,
-        val createdAt: Long
+        val publishedAt: Long
     )
 
-    private const val PREFS = "mh_vpn_news_center_v1"
-    private const val KEY_ITEMS = "items"
+    private const val FEED_URL = "https://t.me/s/mh_vpn_news"
+    private val messagePattern = Regex(
+        """<div class="[^"]*tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val postIdPattern = Regex("""data-post="mh_vpn_news/(\d+)""", RegexOption.IGNORE_CASE)
+    private val timePattern = Regex("""<time[^>]*datetime="([^"]+)""", RegexOption.IGNORE_CASE)
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .build()
+    }
 
-    private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun fetch(onComplete: (Result<List<Item>>) -> Unit) {
+        val request = Request.Builder()
+            .url(FEED_URL)
+            .header("User-Agent", "Mozilla/5.0 (Android) MH-VPN-News/2.1.7")
+            .header("Accept", "text/html")
+            .header("Cache-Control", "no-cache")
+            .get()
+            .build()
+        client.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                onComplete(Result.failure(e))
+            }
 
-    fun load(context: Context): List<Item> {
-        val raw = prefs(context).getString(KEY_ITEMS, "[]").orEmpty()
-        return runCatching {
-            val array = JSONArray(raw)
-            buildList {
-                for (i in 0 until array.length()) {
-                    val obj = array.optJSONObject(i) ?: continue
-                    val title = obj.optString("title").trim()
-                    val body = obj.optString("body").trim()
-                    if (title.isEmpty() && body.isEmpty()) continue
-                    add(
-                        Item(
-                            id = obj.optLong("id", 0L),
-                            title = title,
-                            body = body,
-                            createdAt = obj.optLong("createdAt", 0L)
-                        )
-                    )
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    if (it.request.url.host != "t.me") {
+                        onComplete(Result.failure(IOException("Feed redirected outside Telegram")))
+                        return
+                    }
+                    if (!it.isSuccessful) {
+                        onComplete(Result.failure(IOException("Feed returned HTTP ${it.code}")))
+                        return
+                    }
+                    val html = it.body?.string().orEmpty()
+                    if (html.isBlank()) {
+                        onComplete(Result.failure(IOException("Feed response was empty")))
+                        return
+                    }
+                    onComplete(Result.success(parse(html)))
                 }
-            }.sortedByDescending { it.createdAt }
-        }.getOrDefault(emptyList())
+            }
+        })
     }
 
-    fun add(context: Context, title: String, body: String): Item? {
-        val cleanTitle = title.trim()
-        val cleanBody = body.trim()
-        if (cleanTitle.isEmpty() && cleanBody.isEmpty()) return null
-        val current = load(context)
-        val now = System.currentTimeMillis()
-        val item = Item(
-            id = maxOf(now, (current.maxOfOrNull { it.id } ?: 0L) + 1L),
-            title = cleanTitle.ifEmpty { "اطلاعیه" },
-            body = cleanBody,
-            createdAt = now
-        )
-        save(context, current + item)
-        return item
-    }
-
-    fun remove(context: Context, id: Long) {
-        save(context, load(context).filterNot { it.id == id })
-    }
-
-    private fun save(context: Context, items: List<Item>) {
-        val array = JSONArray()
-        for (item in items) {
-            array.put(JSONObject().apply {
-                put("id", item.id)
-                put("title", item.title)
-                put("body", item.body)
-                put("createdAt", item.createdAt)
-            })
+    internal fun parse(html: String): List<Item> {
+        val posts = postIdPattern.findAll(html).toList()
+        val items = ArrayList<Item>()
+        for (message in messagePattern.findAll(html)) {
+            val post = posts.lastOrNull { it.range.first <= message.range.first } ?: continue
+            val nextPost = posts.firstOrNull { it.range.first > message.range.first }
+            val context = html.substring(post.range.first, nextPost?.range?.first ?: html.length)
+            val body = Html.fromHtml(
+                message.groupValues[1]
+                    .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "<br>")
+                    .replace(Regex("</p>", RegexOption.IGNORE_CASE), "<br>"),
+                Html.FROM_HTML_MODE_LEGACY
+            ).toString().replace('\u00a0', ' ').trim()
+            if (body.isBlank() || body.equals("Channel created", ignoreCase = true)) continue
+            val id = post.groupValues.getOrNull(1)?.toLongOrNull() ?: continue
+            val publishedAt = timePattern.find(context)?.groupValues?.getOrNull(1)
+                ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
+            items.add(Item(id, body, publishedAt))
         }
-        prefs(context).edit().putString(KEY_ITEMS, array.toString()).apply()
+        return items.distinctBy { it.id }.sortedByDescending { it.publishedAt }
     }
 }

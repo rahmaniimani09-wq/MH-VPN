@@ -822,9 +822,16 @@ object AutoConfigHarvester {
                     put("ip", JSONArray().put("10.10.34.0/24").put("2001:4188:2:600::/64"))
                     put("outboundTag", "block")
                 })
+            rulesArr.put(JSONObject().apply {
+                put("type", "field")
+                put("domain", JSONArray().apply {
+                    for (domain in AdBlock.TELEGRAM_EXCLUDED_DOMAINS) put("domain:$domain")
+                })
+                put("outboundTag", "proxy")
+            })
             if (adBlock) {
                 val adDomains = JSONArray()
-                for (domain in AdBlock.DOMAINS) adDomains.put("domain:$domain")
+                for (domain in AdBlock.BLOCKED_DOMAINS) adDomains.put("domain:$domain")
                 rulesArr.put(JSONObject().apply {
                     put("type", "field")
                     put("domain", adDomains)

@@ -16,7 +16,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
-import hev.htproxy.TProxyService
+import io.github.center2055.onionhop.hev.TProxyService
 import java.io.File
 import java.time.LocalTime
 import java.util.concurrent.CopyOnWriteArrayList
@@ -240,6 +240,19 @@ class MhVpnService : VpnService() {
                     onLog = ::appendLog
                 )
             }
+            TorVpnEngine.MODE -> {
+                FreeOfficialCores.stopAll()
+                FirefoxVpnEngine.stop()
+                AetherEngine.stop()
+                val port = FreeOfficialCores.findFreeLocalPort()
+                TorVpnEngine.start(
+                    context = this,
+                    socksPort = port,
+                    shouldAbort = { FreeOfficialCores.isAborted },
+                    onLog = ::appendLog,
+                    forceNextServer = forceNextServer
+                )
+            }
             else -> FreeOfficialCores.startXraySmartAuto(
                 this,
                 this,
@@ -268,7 +281,11 @@ class MhVpnService : VpnService() {
             engineMode == WireGuardProfile.MODE || engineMode == PublicWireGuardEngine.MODE -> wireGuard?.mtu ?: TUN_MTU
             else -> TUN_MTU
         }
-        val tunOk = startTun2Socks(socksPort, tunnelDns, tunnelMtu)
+        val tunOk = if (engineMode == TorVpnEngine.MODE) {
+            startTorTun2Socks(socksPort)
+        } else {
+            startTun2Socks(socksPort, tunnelDns, tunnelMtu)
+        }
         if (!tunOk || FreeOfficialCores.isAborted) {
             appendLog("✕ خطا در راه‌اندازی تونل سیستم.")
             disconnectInternal(stopSelfAfter = true)
@@ -279,6 +296,12 @@ class MhVpnService : VpnService() {
         connectedSinceMs = System.currentTimeMillis()
 
         when (engineMode) {
+            TorVpnEngine.MODE -> {
+                activeServerLabel = "🧅 Tor • پل‌های obfs4"
+                livePingMs = 0L
+                FreeOfficialCores.lastMeasuredPingMs = 0L
+                FreeOfficialCores.activeServerCountry = activeServerLabel
+            }
             5 -> {
                 val email = FirefoxVpnEngine.getSavedEmail(this)
                 activeServerLabel = if (email.isNotBlank()) "🦊 Firefox ($email)" else "🦊 Firefox VPN"
@@ -461,6 +484,64 @@ class MhVpnService : VpnService() {
         }
     }
 
+    private fun startTorTun2Socks(socksPort: Int): Boolean {
+        return try {
+            stopTun2Socks()
+            val builder = Builder()
+                .setSession("MH VPN • Tor")
+                .setMtu(TUN_MTU)
+                .addAddress(TorVpnEngine.TUN_ADDRESS, 32)
+                .addDnsServer(TorVpnEngine.DNS_ADDRESS)
+                .addRoute("0.0.0.0", 0)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
+            SplitTunnel.apply(builder, this, packageName)
+
+            val pfd = builder.establish() ?: return false
+            tunInterface = pfd
+            val confFile = File(cacheDir, "tor-tproxy.conf")
+            confFile.writeText(TorVpnEngine.buildTunConfig(socksPort, TorVpnEngine.nextEpoch(this)))
+
+            TProxyService.TProxyAnswerNames(false)
+            if (!TProxyService.TProxyStartService(confFile.absolutePath, pfd.fd)) {
+                appendLog("✕ تونل IPv4 مخصوص Tor شروع نشد.")
+                runCatching { TProxyService.TProxyStopService() }
+                stopTun2Socks()
+                return false
+            }
+
+            val readyDeadline = SystemClock.elapsedRealtime() + 1500L
+            var readyChecks = 0
+            while (SystemClock.elapsedRealtime() < readyDeadline && readyChecks < 2) {
+                try {
+                    Thread.sleep(100L)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+                val running = runCatching { TProxyService.TProxyIsRunning() }.getOrDefault(false)
+                readyChecks = if (running) readyChecks + 1 else 0
+            }
+            if (readyChecks < 2) {
+                appendLog("✕ تونل Tor پس از شروع آماده نشد.")
+                runCatching { TProxyService.TProxyAnswerNames(false) }
+                runCatching { TProxyService.TProxyStopService() }
+                stopTun2Socks()
+                false
+            } else {
+                TProxyService.TProxyAnswerNames(true)
+                tproxyRunning.set(true)
+                true
+            }
+        } catch (e: Throwable) {
+            appendLog("خطای تونل Tor: ${e.message}")
+            runCatching { TProxyService.TProxyAnswerNames(false) }
+            runCatching { TProxyService.TProxyStopService() }
+            stopTun2Socks()
+            false
+        }
+    }
+
     private fun startTun2Socks(socksPort: Int, profileDns: String?, requestedMtu: Int = TUN_MTU): Boolean {
         return try {
             stopTun2Socks()
@@ -572,6 +653,7 @@ class MhVpnService : VpnService() {
         unregisterUnderlyingNetworkWatcher()
         stopStatsMonitor()
         stopTun2Socks()
+        TorVpnEngine.stop()
         LanShare.stop()
         AetherEngine.stop()
         FirefoxVpnEngine.stop()

@@ -40,7 +40,7 @@ import android.view.Window
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
@@ -60,6 +60,8 @@ import androidx.core.view.GravityCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -174,7 +176,6 @@ class MainActivity : AppCompatActivity() {
 
         refreshUiState()
         refreshLogBox()
-        refreshBellBadge()
         runSplashPreload()
     }
 
@@ -197,7 +198,6 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshUiState()
-        refreshBellBadge()
         mainHandler.removeCallbacks(backgroundRefreshRunnable)
         maybeRefreshServersInBackground(force = false)
         mainHandler.postDelayed(backgroundRefreshRunnable, AUTO_REFRESH_INTERVAL_MS)
@@ -532,7 +532,7 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(titleCol)
 
         btnBellTop = TextView(this).apply {
-            text = bellLabel()
+            text = "📰"
             textSize = 18f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -632,6 +632,7 @@ class MainActivity : AppCompatActivity() {
                     PublicWireGuardEngine.MODE -> openWireGuardProfileImport(PublicWireGuardEngine.MODE)
                     WarpWireGuardEngine.MODE -> showWarpCleanIpScanner()
                     6 -> Toast.makeText(this@MainActivity, "Aether به‌صورت خودکار بهترین سرور کلودفلر را اسکن می‌کند.", Toast.LENGTH_SHORT).show()
+                    TorVpnEngine.MODE -> Toast.makeText(this@MainActivity, "Tor از پل‌های obfs4 داخلی استفاده می‌کند.", Toast.LENGTH_SHORT).show()
                     else -> showCountryAndServerDialog()
                 }
             }
@@ -1039,7 +1040,7 @@ class MainActivity : AppCompatActivity() {
 
         addDrawerItem("🚀 انتخاب موتور اتصال") { showAnimatedEngineSelectorDialog() }
         addDrawerItem("🌍 انتخاب کشور و سرورها") { showCountryAndServerDialog() }
-        addDrawerItem("🔔 اخبار و اطلاعیه‌ها") { showNewsCenterDialog() }
+        addDrawerItem("📰 اخبار کانال MH VPN") { showNewsCenterDialog() }
         addDrawerItem("🔬 تست اینترنت و پیشنهاد هوشمند") { showSmartDiagnosticsDialog() }
         addDrawerItem("⚙️ تنظیمات") { showSettingsHubDialog() }
         addDrawerItem("🔄 بررسی آپدیت و درباره برنامه") { showAboutAndUpdateDialog() }
@@ -1211,17 +1212,7 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "${MhVpnService.logLines.size} خط گزارش کپی شد", Toast.LENGTH_SHORT).show()
     }
 
-    private fun bellLabel(): String {
-        val unread = NewsCenter.load(this).size
-        return if (unread > 0) "🔔$unread" else "🔔"
-    }
-
-    private fun refreshBellBadge() {
-        if (::btnBellTop.isInitialized) btnBellTop.text = bellLabel()
-    }
-
     private fun showNewsCenterDialog() {
-        val items = NewsCenter.load(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
@@ -1229,72 +1220,27 @@ class MainActivity : AppCompatActivity() {
             background = roundedBg(Color.parseColor("#131B2E"), 22, Color.parseColor("#334155"))
         }
         root.addView(TextView(this).apply {
-            text = "🔔 اخبار و اطلاعیه‌های من"
+            text = "📰 اخبار و اطلاعیه‌ها"
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             setPadding(0, 0, 0, dp(6))
         })
         root.addView(TextView(this).apply {
-            text = "خبرها فقط روی همین گوشی ذخیره می‌شوند؛ برای هر تعداد خبر دلخواه، + را بزنید."
+            text = "آخرین خبرهای MH VPN"
             textSize = 11.5f
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(0, 0, 0, dp(10))
         })
 
-        val list = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val status = TextView(this).apply {
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(18), dp(8), dp(18))
         }
-        fun renderItems() {
-            list.removeAllViews()
-            val current = NewsCenter.load(this@MainActivity)
-            if (current.isEmpty()) {
-                list.addView(TextView(this@MainActivity).apply {
-                    text = "هنوز خبری اضافه نکرده‌اید."
-                    textSize = 13f
-                    setTextColor(Color.parseColor("#CBD5E1"))
-                    gravity = Gravity.CENTER
-                    setPadding(dp(8), dp(24), dp(8), dp(24))
-                })
-            }
-            current.forEach { item ->
-                val card = LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(12), dp(11), dp(12), dp(10))
-                    background = roundedBg(Color.parseColor("#1B253B"), 14, Color.parseColor("#2E3B55"))
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = dp(8) }
-                }
-                card.addView(TextView(this@MainActivity).apply {
-                    text = item.title
-                    textSize = 14f
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(Color.WHITE)
-                })
-                if (item.body.isNotBlank()) {
-                    card.addView(TextView(this@MainActivity).apply {
-                        text = item.body
-                        textSize = 12f
-                        setTextColor(Color.parseColor("#CBD5E1"))
-                        setPadding(0, dp(4), 0, dp(5))
-                    })
-                }
-                card.addView(TextView(this@MainActivity).apply {
-                    text = SimpleDateFormat("yyyy/MM/dd  HH:mm", Locale.getDefault()).format(Date(item.createdAt)) + "     حذف"
-                    textSize = 10.5f
-                    setTextColor(Color.parseColor("#FCA5A5"))
-                    setOnClickListener {
-                        NewsCenter.remove(this@MainActivity, item.id)
-                        renderItems()
-                        refreshBellBadge()
-                    }
-                })
-                list.addView(card)
-            }
-        }
-        renderItems()
+        val progress = ProgressBar(this).apply { visibility = View.GONE }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val listScroll = ScrollView(this).apply {
             addView(list)
             layoutParams = LinearLayout.LayoutParams(
@@ -1302,7 +1248,64 @@ class MainActivity : AppCompatActivity() {
                 dp(330)
             )
         }
+        root.addView(progress, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { gravity = Gravity.CENTER })
+        root.addView(status)
         root.addView(listScroll)
+
+        val dialog = AlertDialog.Builder(this).setView(root).create()
+        fun render(result: Result<List<NewsCenter.Item>>) {
+            progress.visibility = View.GONE
+            list.removeAllViews()
+            val items = result.getOrNull()
+            when {
+                result.isFailure -> status.text = "خبرها دریافت نشد؛ اتصال را بررسی و دوباره تلاش کنید."
+                items.isNullOrEmpty() -> status.text = "فعلاً خبری برای نمایش نیست."
+                else -> {
+                    status.text = ""
+                    items.forEach { item ->
+                        val card = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(dp(12), dp(11), dp(12), dp(10))
+                            background = roundedBg(Color.parseColor("#1B253B"), 14, Color.parseColor("#2E3B55"))
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT
+                            ).apply { bottomMargin = dp(8) }
+                        }
+                        card.addView(TextView(this@MainActivity).apply {
+                            text = item.body
+                            textSize = 13f
+                            setTextColor(Color.WHITE)
+                            setTextIsSelectable(true)
+                            setLineSpacing(dp(3).toFloat(), 1f)
+                        })
+                        if (item.publishedAt > 0L) {
+                            card.addView(TextView(this@MainActivity).apply {
+                                text = SimpleDateFormat("yyyy/MM/dd  HH:mm", Locale.getDefault())
+                                    .format(Date(item.publishedAt))
+                                textSize = 10.5f
+                                setTextColor(Color.parseColor("#94A3B8"))
+                                setPadding(0, dp(7), 0, 0)
+                            })
+                        }
+                        list.addView(card)
+                    }
+                }
+            }
+        }
+        fun refresh() {
+            status.text = "در حال دریافت خبرها..."
+            progress.visibility = View.VISIBLE
+            list.removeAllViews()
+            NewsCenter.fetch { result ->
+                mainHandler.post {
+                    if (!isFinishing && !isDestroyed && dialog.isShowing) render(result)
+                }
+            }
+        }
 
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1312,16 +1315,15 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(12) }
         }
-        val dialog = AlertDialog.Builder(this).setView(root).create()
         actions.addView(TextView(this).apply {
-            text = "＋ افزودن خبر"
+            text = "تازه‌سازی"
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             setPadding(dp(14), dp(10), dp(14), dp(10))
             background = roundedBg(Color.parseColor("#4338CA"), 12, Color.parseColor("#6366F1"))
-            setOnClickListener { showAddNewsDialog { renderItems(); refreshBellBadge() } }
+            setOnClickListener { refresh() }
         })
         actions.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
         actions.addView(TextView(this).apply {
@@ -1334,41 +1336,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(actions)
         dialog.show()
         dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.92).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
-    }
-
-    private fun showAddNewsDialog(onSaved: () -> Unit) {
-        val form = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-        }
-        val titleInput = EditText(this).apply {
-            hint = "عنوان خبر (اختیاری)"
-            textSize = 14f
-            setSingleLine(true)
-        }
-        val bodyInput = EditText(this).apply {
-            hint = "متن خبر یا اطلاعیه"
-            textSize = 13f
-            minLines = 3
-            maxLines = 6
-            gravity = Gravity.TOP
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        }
-        form.addView(titleInput)
-        form.addView(bodyInput)
-        AlertDialog.Builder(this)
-            .setTitle("افزودن خبر")
-            .setView(form)
-            .setPositiveButton("ذخیره") { _, _ ->
-                val saved = NewsCenter.add(this, titleInput.text.toString(), bodyInput.text.toString())
-                if (saved != null) {
-                    onSaved()
-                    Toast.makeText(this, "خبر ذخیره شد", Toast.LENGTH_SHORT).show()
-                }
-            }
-            .setNegativeButton("لغو", null)
-            .show()
+        refresh()
     }
 
     private fun updateConnectRingColor(color: Int) {
@@ -1534,6 +1502,7 @@ class MainActivity : AppCompatActivity() {
 
         val engines = listOf(
             Triple(5, "🦊 Firefox VPN", "تونل موزیلا • نیاز به ورود به حساب Firefox"),
+            Triple(TorVpnEngine.MODE, "🧅 Tor (OnionHop)", "پل‌های obfs4 • تونل IPv4 • UDP و IPv6 عبور نمی‌کنند"),
             Triple(WarpWireGuardEngine.MODE, "🌐 WARP over WireGuard", "ثبت دستگاه کلودفلر • اسکن و آزمون خودکار IPهای تمیز"),
             Triple(6, "⚡ Aether (WARP واقعی)", "هسته مستقل و مستقیم کلودفلر با عبور از DPI (بدون سرور شلوغ عمومی)"),
             Triple(0, "Psiphon", "پایدار و همه‌کاره برای استفاده روزمره، وب‌گردی و اینستاگرام"),
@@ -2220,32 +2189,36 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val bridge = object {
-            @JavascriptInterface
-            fun postMessage(raw: String) {
-                val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return
-                if (obj.optString("kind") != "webchannel") return
-                val detail = obj.optJSONObject("detail") ?: return
-                val id = detail.optString("id", "")
-                val msg = detail.optJSONObject("message") ?: return
-                if (id.isBlank()) return
-                val command = msg.optString("command", "")
-                val messageId = if (msg.has("messageId")) msg.get("messageId") else null
-                when (command) {
-                    "fxaccounts:fxa_status" ->
-                        sendReply(id, messageId, command, """{"capabilities":{},"signedInUser":null}""")
-                    "fxaccounts:can_link_account" ->
-                        sendReply(id, messageId, command, """{"ok":true}""")
-                    "fxaccounts:login", "fxaccounts:oauth_login" -> {
-                        val data = msg.optJSONObject("data") ?: return
-                        val tok = data.optString("sessionToken").ifBlank { data.optString("token") }
-                        if (!tokenRegex.matches(tok)) return
-                        if (capturedToken.getAndSet(tok) == tok) return
-                        val em = data.optString("email", prefillEmail)
-                        followBrowserSessionInCore(em, tok)
-                    }
+        fun handleWebChannelMessage(raw: String) {
+            val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return
+            if (obj.optString("kind") != "webchannel") return
+            val detail = obj.optJSONObject("detail") ?: return
+            val id = detail.optString("id", "")
+            val msg = detail.optJSONObject("message") ?: return
+            if (id.isBlank()) return
+            val command = msg.optString("command", "")
+            val messageId = if (msg.has("messageId")) msg.get("messageId") else null
+            when (command) {
+                "fxaccounts:fxa_status" ->
+                    sendReply(id, messageId, command, """{"capabilities":{},"signedInUser":null}""")
+                "fxaccounts:can_link_account" ->
+                    sendReply(id, messageId, command, """{"ok":true}""")
+                "fxaccounts:login", "fxaccounts:oauth_login" -> {
+                    val data = msg.optJSONObject("data") ?: return
+                    val tok = data.optString("sessionToken").ifBlank { data.optString("token") }
+                    if (!tokenRegex.matches(tok)) return
+                    if (capturedToken.getAndSet(tok) == tok) return
+                    val em = data.optString("email", prefillEmail)
+                    followBrowserSessionInCore(em, tok)
                 }
             }
+        }
+
+        fun isAllowedFirefoxPage(url: String?): Boolean {
+            val uri = runCatching { Uri.parse(url ?: "") }.getOrNull() ?: return false
+            return uri.scheme.equals("https", ignoreCase = true) &&
+                uri.host.equals("accounts.firefox.com", ignoreCase = true) &&
+                (uri.port == -1 || uri.port == 443) && uri.userInfo == null
         }
 
         CookieManager.getInstance().setAcceptCookie(true)
@@ -2254,16 +2227,56 @@ class MainActivity : AppCompatActivity() {
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
             userAgentString = FirefoxVpnEngine.BROWSER_USER_AGENT
         }
-        webView.addJavascriptInterface(bridge, "MhFxaBridge")
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(
+                webView,
+                "MhFxaBridge",
+                setOf("https://accounts.firefox.com"),
+                object : WebViewCompat.WebMessageListener {
+                    override fun onPostMessage(
+                        view: WebView,
+                        message: WebMessageCompat,
+                        sourceOrigin: Uri,
+                        isMainFrame: Boolean,
+                        replyProxy: androidx.webkit.JavaScriptReplyProxy
+                    ) {
+                        if (!isMainFrame || !sourceOrigin.scheme.equals("https", true) ||
+                            !sourceOrigin.host.equals("accounts.firefox.com", true) ||
+                            (sourceOrigin.port != -1 && sourceOrigin.port != 443)
+                        ) return
+                        handleWebChannelMessage(message.data ?: return)
+                    }
+                }
+            )
+        } else {
+            tvBanner.text = "نسخهٔ WebView این گوشی از پل امن ورود پشتیبانی نمی‌کند؛ آن را به‌روزرسانی کنید."
+        }
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest): Boolean =
+                !isAllowedFirefoxPage(request.url.toString())
+
+            @Suppress("DEPRECATION")
+            override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean =
+                !isAllowedFirefoxPage(url)
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                if (!isAllowedFirefoxPage(url)) {
+                    view?.stopLoading()
+                    return
+                }
                 progress.visibility = View.VISIBLE
                 view?.evaluateJavascript(FirefoxVpnEngine.WEBCHANNEL_HOOK_JS, null)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
+                if (!isAllowedFirefoxPage(url)) return
                 progress.visibility = View.GONE
                 view?.evaluateJavascript(FirefoxVpnEngine.WEBCHANNEL_HOOK_JS, null)
             }

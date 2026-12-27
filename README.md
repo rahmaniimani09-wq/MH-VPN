@@ -10,14 +10,19 @@
 - **Argo و Lantern:** گزینه‌های جایگزین برای شبکه‌های مختل
 - **DNSTT:** تونل DNS اضطراری برای شرایط قطعی اینترنت بین‌الملل
 - **WARP over WireGuard و WireGuard شخصی/عمومی:** ثبت دستگاه، سنجش endpoint و پشتیبانی از پروفایل شخصی
+- **Tor (OnionHop):** پل‌های obfs4 و تونل TCP-only مبتنی بر Hev وصله‌شده؛ اتصال فقط پس از bootstrap کامل Tor اعلام می‌شود
 
 ## امکانات نسخه ۲.۱.۷
 - **گزارش جزئی و قابل‌کپی:** نمایش حداکثر ۶۰۰ خط گزارش همراه با زمان، انتخاب متن، کپی و پاک‌کردن
 - **تازه‌سازی بهتر سرورها:** دریافت و سنجش هم‌زمان از منابع بیشتر، به‌روزرسانی پس‌زمینهٔ دوره‌ای و استفاده از فهرست ذخیره‌شده برای اتصال سریع‌تر
 - **پیشرفت واقعی بارگذاری:** صفحهٔ آغازین پیشرفت دریافت فیدها و سنجش سرورها را نشان می‌دهد، نه زمان‌سنج ساختگی
-- **زنگولهٔ خبرها:** افزودن و حذف خبر با شمارش دلخواه؛ خبرها فقط روی همان گوشی ذخیره می‌شوند و برای کاربران دیگر منتشر نمی‌شوند
+- **خبرهای فقط‌خواندنی:** متن و زمان پست‌های عمومی `mh_vpn_news` از صفحهٔ وب Telegram خوانده می‌شود؛ فقط تازه‌سازی دستی وجود دارد و هیچ جزئیات کانال یا کنترل افزودن/حذف نمایش داده نمی‌شود
+- **مسدودسازی تبلیغ:** دامنه‌های شناخته‌شدهٔ تبلیغات ویدئویی و شبکه‌های تبلیغاتی مسدود می‌شوند و دامنه‌های Telegram صریحاً از قواعد مسدودسازی مستثنا هستند. تبلیغات first-party که از دامنهٔ خودِ ویدئو می‌آیند با فیلتر دامنه‌ای قابل‌حذف مطمئن نیستند.
+- **Tor با منبع قابل‌راستی‌آزمایی:** Tor Browser 16.0.4 و lyrebird از bundleهای امضاشده و checksum-دار Tor Project دریافت می‌شوند؛ Hev 2.21.0 با وصله‌های OnionHop از commit ثابت ساخته می‌شود
+- **سخت‌سازی شبکه:** پشتیبان‌گیری Android غیرفعال، cleartext شبکه به‌طور پیش‌فرض مسدود و پل Firefox WebView به origin امن محدود شده است
+- **APKهای کوچک‌تر:** CI یک APK جدا برای `arm64-v8a` و یک APK برای `armeabi-v7a` می‌سازد تا هر دستگاه فقط فایل‌های ABI خودش را دریافت کند
 - **حذف حالت OpenVPN غیررسمی:** موتور و صفحهٔ ورود مربوطه حذف شده‌اند؛ اطلاعات حساب قدیمی و فایل‌های موقت آن هنگام نخستین اجرا پاک می‌شوند
-- **به‌روزرسانی هسته‌ها:** Xray، sing-box و داده‌های Geo با نسخه و checksum ثابت در CI دریافت می‌شوند؛ سایر هسته‌ها با آخرین نسخه‌های تأییدشده pin شده‌اند
+- **هسته‌های ثابت و قابل‌بررسی:** Xray، sing-box و داده‌های Geo با نسخه و checksum ثابت دریافت و کانفیگ‌های endpoint در CI اعتبارسنجی می‌شوند
 
 ## امکانات نسخه ۲.۱.۶
 - **WARP over WireGuard و WireGuard شخصی:** استفاده از endpointها در sing-box؛ IPها با پروب واقعی WireGuard و اندازه‌گیری RTT مرتب می‌شوند
@@ -57,14 +62,23 @@
 - `app/src/main/java/com/mhvpn/app/MainActivity.kt` — رابط کاربری اصلی، مدیریت تنظیمات و صفحات ورود
 - `app/src/main/java/com/mhvpn/app/MhVpnService.kt` — سرویس VpnService اندروید و مدیریت تونل (`hev-socks5-tunnel`)
 - `app/src/main/java/com/mhvpn/app/FirefoxVpnEngine.kt` — مدیریت هسته `libarmanvpn.so` و احراز هویت موزیلا
+- `app/src/main/java/com/mhvpn/app/TorVpnEngine.kt` — Tor، پل‌های obfs4 و bootstrap؛ هستهٔ TUN از wrapper JNI در `io.github.center2055.onionhop.hev`
+- `app/src/main/java/com/mhvpn/app/NewsCenter.kt` — واکشی فقط‌خواندنی متن و زمان پست‌های عمومی Telegram
 - `app/src/main/java/com/mhvpn/app/NetworkSmartAnalyzer.kt` — تست هوشمند شبکه و انتخاب خودکار بهترین موتور
 - `app/src/main/java/com/mhvpn/app/SingBoxConfigBuilder.kt` — ساخت کانفیگ تک‌سروره و بالانسر چندسروره برای sing-box
 - `app/src/main/java/com/mhvpn/app/SplitTunnel.kt` — انتخاب برنامه‌های عبوری از تونل
 - `app/src/main/java/com/mhvpn/app/LanShareServer.kt` — پروکسی محلی برای اشتراک اینترنت VPN
 - `app/src/main/java/com/mhvpn/app/WireGuardProfile.kt` — خواندن پروفایل `.conf` و ساخت کانفیگ WireGuard
 - `app/src/main/java/com/mhvpn/app/MhVpnTileService.kt` — کاشی تنظیمات سریع اندروید
-- `.github/workflows/` — اسکریپت‌های کامپایل هسته‌ها و ساخت خودکار نسخه Release APK
+- `.github/workflows/` — دریافت و بررسی وابستگی‌ها، ساخت هسته‌ها و APKهای جداگانهٔ ABI
+- `scripts/fetch-tor.sh` — دریافت bundleهای Tor Browser با بررسی امضای Tor Project و SHA-256
+- `licenses/` — متن مجوز OnionHop و Hev؛ مجوزهای Tor Browser در `app/src/main/assets/licenses/tor/` از bundle رسمی می‌آیند
 
+## ساخت و توزیع
+
+CI، Hev را از OnionHop commit `79dc3b648a44d0088a382f4268e3a4f1d9b125ae` با NDK می‌سازد و bundleهای Tor را با fingerprint امضای `EF6E286DDA85EA2A4BA7DE684E2C6E8793298290` و checksum ثابت می‌سنجد. فهرست bridge اولیه از همان commit می‌آید؛ برای بازسازی Tor، `bash scripts/fetch-tor.sh` را اجرا کنید.
+
+APKهای CI فقط artifact آزمایشی‌اند و با کلید debug خودکار امضا می‌شوند؛ برای به‌روزرسانی نسخه‌های نصب‌شده مناسب نیستند. کلید و گذرواژهٔ امضای تاریخی در تاریخچهٔ مخزن افشا شده‌اند، بنابراین workflow عمداً آن‌ها را بازیابی نمی‌کند و Release موجود `v2.1.7` را جایگزین نمی‌کند. سازگاری امضای APKهای نصب‌شده حل‌نشده است.
 
 ## مجوز
 این پروژه تحت مجوز **GNU Affero General Public License v3.0** منتشر می‌شود (فایل `LICENSE`). شرط‌های انتساب تکمیلی طبق بند ۷ همین مجوز در فایل `NOTICE` آمده‌اند.

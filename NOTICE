@@ -20,3 +20,25 @@ Every copy, fork, modified version or redistribution of this work must:
 Third-party components keep their own licenses. The bundled sing-box binary
 (GPL-3.0), Xray-core (MPL-2.0) and the libraries listed in the Gradle files
 are separate programs and are not relicensed by this notice.
+
+
+
+Tor integration and third-party notices:
+
+- MH VPN's Tor engine, Android VPN integration, bridge selection and CI
+  packaging were added for version 2.1.7 on 2026-12-27; the exact source
+  revision and timestamp are recorded in version control.
+- The Hev 2.21.0 tunnel source is built from OnionHop commit
+  79dc3b648a44d0088a382f4268e3a4f1d9b125ae. Its MIT license is preserved in
+  licenses/HEV-MIT.txt. OnionHop's patches cover UDP rejection, DNS mapping,
+  stale mapped addresses, ICMP port-unreachable replies and bootstrap-gated
+  DNS answers; the build fetches the corresponding source at that exact commit.
+- The Hev JNI wrapper follows OnionHop's GPL-3.0-licensed interface. The
+  upstream license is preserved in licenses/ONIONHOP-GPL-3.0.txt.
+- Tor and lyrebird executables are downloaded from Tor Browser Android expert
+  bundles 16.0.4 only after SHA-256 and Tor Browser Developers' signature
+  verification. The bundle's accompanying license documents are included in
+  app/src/main/assets/licenses/tor/ and retain their own terms.
+- The initial obfs4 bridge list is from OnionHop at the pinned commit above;
+  its source and update notes are documented in README.md. Bridge operators
+  remain independent third parties.
