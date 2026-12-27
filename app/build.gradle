@@ -5,13 +5,11 @@ plugins {
 
 def publishSignedRelease = System.getenv('PUBLISH_SIGNED_RELEASE') == 'true'
 def releaseKeystorePath = System.getenv('ANDROID_KEYSTORE_PATH')
-def releaseKeystorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
-def releaseKeyAlias = System.getenv('ANDROID_KEY_ALIAS')
-def releaseKeyPassword = System.getenv('ANDROID_KEY_PASSWORD')
-def releaseSigningConfigured = [releaseKeystorePath, releaseKeystorePassword, releaseKeyAlias, releaseKeyPassword]
-    .every { it != null && !it.isBlank() }
+def releaseSigningPassword = System.getenv('ANDROID_SIGNING_PASSWORD')
+def releaseSigningConfigured = releaseKeystorePath != null && !releaseKeystorePath.isBlank() &&
+    releaseSigningPassword != null && !releaseSigningPassword.isBlank() && file(releaseKeystorePath).isFile()
 if (publishSignedRelease && !releaseSigningConfigured) {
-    throw new GradleException('Release publishing requires all Android signing secrets.')
+    throw new GradleException('Release publishing requires the encrypted signing bundle and password.')
 }
 
 android {
@@ -19,9 +17,9 @@ android {
         if (releaseSigningConfigured) {
             create('reissue') {
                 storeFile file(releaseKeystorePath)
-                storePassword releaseKeystorePassword
-                keyAlias releaseKeyAlias
-                keyPassword releaseKeyPassword
+                storePassword releaseSigningPassword
+                keyAlias 'mhvpn-release'
+                keyPassword releaseSigningPassword
             }
         }
     }

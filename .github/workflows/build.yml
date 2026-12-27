@@ -303,30 +303,29 @@ jobs:
       - name: Prepare release signing keystore
         if: ${{ inputs.publish_release }}
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            if [[ -z "${!name}" ]]; then
-              echo "::error::Missing required GitHub Actions secret: $name"
-              exit 1
-            fi
-          done
-          KEYSTORE_PATH="$RUNNER_TEMP/mh-vpn-release.jks"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          if [[ -z "$ANDROID_SIGNING_PASSWORD" ]]; then
+            echo "::error::ANDROID_SIGNING_PASSWORD is missing."
+            exit 1
+          fi
+          gh release download v2.1.7 --repo "$GITHUB_REPOSITORY" \
+            --pattern 'MH-VPN-signing-keystore.p12.enc' --dir "$RUNNER_TEMP"
+          KEYSTORE_PATH="$RUNNER_TEMP/mh-vpn-release.p12"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 \
+            -in "$RUNNER_TEMP/MH-VPN-signing-keystore.p12.enc" -out "$KEYSTORE_PATH" \
+            -pass env:ANDROID_SIGNING_PASSWORD
           chmod 600 "$KEYSTORE_PATH"
-          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          keytool -list -keystore "$KEYSTORE_PATH" -storetype PKCS12 \
+            -storepass "$ANDROID_SIGNING_PASSWORD" -alias mhvpn-release >/dev/null
 
       - name: Build Release APK
         env:
           PUBLISH_SIGNED_RELEASE: ${{ inputs.publish_release && 'true' || 'false' }}
-          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/mh-vpn-release.jks
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/mh-vpn-release.p12
+          ANDROID_SIGNING_PASSWORD: ${{ inputs.publish_release && secrets.ANDROID_SIGNING_PASSWORD || '' }}
         run: gradle assembleRelease --stacktrace
 
       - name: Verify split APK contents

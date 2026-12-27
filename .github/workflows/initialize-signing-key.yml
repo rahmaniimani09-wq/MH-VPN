@@ -1,0 +1,63 @@
+name: Initialize MH VPN release signing key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  initialize:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Refuse to replace an existing signing bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view v2.1.7 --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq 'MH-VPN-signing-keystore.p12.enc'; then
+            echo "::error::The encrypted signing bundle already exists; refusing to replace it."
+            exit 1
+          fi
+
+      - name: Generate and encrypt the persistent signing key
+        env:
+          ANDROID_SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$ANDROID_SIGNING_PASSWORD" ]]; then
+            echo "::error::ANDROID_SIGNING_PASSWORD is missing."
+            exit 1
+          fi
+          umask 077
+          KEYSTORE_PATH="$RUNNER_TEMP/mh-vpn-release.p12"
+          ENCRYPTED_PATH="$RUNNER_TEMP/MH-VPN-signing-keystore.p12.enc"
+          keytool -genkeypair -noprompt \
+            -keystore "$KEYSTORE_PATH" \
+            -storetype PKCS12 \
+            -storepass "$ANDROID_SIGNING_PASSWORD" \
+            -keypass "$ANDROID_SIGNING_PASSWORD" \
+            -alias mhvpn-release \
+            -keyalg RSA -keysize 3072 -sigalg SHA256withRSA \
+            -validity 10000 \
+            -dname "CN=MH VPN Release,O=MH VPN"
+          keytool -list -keystore "$KEYSTORE_PATH" -storetype PKCS12 \
+            -storepass "$ANDROID_SIGNING_PASSWORD" -alias mhvpn-release >/dev/null
+          openssl enc -aes-256-cbc -salt -pbkdf2 -iter 600000 \
+            -in "$KEYSTORE_PATH" -out "$ENCRYPTED_PATH" \
+            -pass env:ANDROID_SIGNING_PASSWORD
+          rm -f "$KEYSTORE_PATH"
+          chmod 600 "$ENCRYPTED_PATH"
+          gh release upload v2.1.7 \
+            "$ENCRYPTED_PATH#MH-VPN-signing-keystore.p12.enc" \
+            --repo "$GITHUB_REPOSITORY"
+          rm -f "$ENCRYPTED_PATH"
