@@ -2228,9 +2228,9 @@ class MainActivity : AppCompatActivity() {
         ).apply { bottomMargin = dp(7) })
         val messageScroll = ScrollView(this).apply {
             isFillViewport = true
-            addView(messageView, ScrollView.LayoutParams(
-                ScrollView.LayoutParams.MATCH_PARENT,
-                ScrollView.LayoutParams.WRAP_CONTENT
+            addView(messageView, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
             ))
         }
         fun updateReaderProgress() {
