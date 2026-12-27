@@ -2722,8 +2722,9 @@ class MainActivity : AppCompatActivity() {
                             context = this@MainActivity,
                             preferredCountry = "ALL",
                             filterMode = modeFilter,
-                            forceRefresh = true
-                        ) {}
+                            forceRefresh = true,
+                            onProgress = {}
+                        )
                         count = fresh.size
                     } catch (_: Throwable) { }
                     mainHandler.post {
