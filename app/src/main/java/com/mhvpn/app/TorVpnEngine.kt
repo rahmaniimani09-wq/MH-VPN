@@ -22,9 +22,9 @@ object TorVpnEngine {
     const val TUN_ADDRESS = "198.18.0.1"
     private const val FIRST_EPOCH = 241
     private const val LAST_EPOCH = 254
-    private const val MAX_BRIDGES = 6
     private const val BOOTSTRAP_TIMEOUT_MS = 180_000L
     private val bootstrapPattern = Regex("Bootstrapped\\s+(\\d+)%")
+    private val torWarningPattern = Regex("\\[(warn|err|error)\\]", RegexOption.IGNORE_CASE)
 
     @Volatile private var torProcess: Process? = null
     @Volatile private var outputThread: Thread? = null
@@ -59,15 +59,16 @@ object TorVpnEngine {
             binary.setExecutable(true, false)
             lyrebird.setExecutable(true, false)
 
-            val bridgeLines = context.assets.open("tor/bridges/builtin.txt")
+            val bridgeLines = context.assets.open("tor/bridges/obfs4-tested.txt")
                 .bufferedReader(Charsets.UTF_8)
                 .useLines { lines ->
                     lines.map { it.trim() }
                         .filter { it.startsWith("obfs4 ") && it.none { ch -> ch == '\n' || ch == '\r' || ch == '#' } }
-                        .take(MAX_BRIDGES)
+                        .distinct()
                         .toList()
                 }
-            if (bridgeLines.isEmpty()) throw IOException("No bundled Tor bridges are available")
+            if (bridgeLines.isEmpty()) throw IOException("No tested bundled Tor bridges are available")
+            onLog("🧅 بارگذاری ${bridgeLines.size} پل obfs4 آزمایش‌شده.")
             val prefs = context.getSharedPreferences("mh_vpn_tor", Context.MODE_PRIVATE)
             val previousRotation = prefs.getInt("bridge_rotation", 0).coerceAtLeast(0)
             val rotation = if (forceNextServer && bridgeLines.size > 1) {
@@ -117,14 +118,19 @@ object TorVpnEngine {
             outputThread = Thread({
                 try {
                     process.inputStream.bufferedReader().useLines { lines ->
+                        var warningCount = 0
                         lines.forEach { line ->
                             val percent = bootstrapPattern.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                                ?: return@forEach
-                            if (percent > bootstrappedPercent) {
-                                bootstrappedPercent = percent.coerceIn(0, 100)
-                                onLog("🧅 آمادگی Tor: $bootstrappedPercent٪")
+                            if (percent != null) {
+                                if (percent > bootstrappedPercent) {
+                                    bootstrappedPercent = percent.coerceIn(0, 100)
+                                    onLog("🧅 آمادگی Tor: $bootstrappedPercent٪")
+                                }
+                                if (percent >= 100) reachedBootstrap.countDown()
+                            } else if (warningCount < 12 && torWarningPattern.containsMatchIn(line)) {
+                                warningCount++
+                                onLog("Tor: ${line.take(240)}")
                             }
-                            if (percent >= 100) reachedBootstrap.countDown()
                         }
                     }
                 } catch (_: Throwable) {
@@ -140,7 +146,10 @@ object TorVpnEngine {
                     onLog("✓ Tor آماده شد؛ پاسخ DNS پس از راه‌اندازی تونل فعال می‌شود.")
                     return socksPort
                 }
-                if (!process.isAlive) throw IOException("Tor ended before bootstrap completed")
+                if (!process.isAlive) {
+                    val exitCode = runCatching { process.exitValue() }.getOrDefault(-1)
+                    throw IOException("Tor exited with code $exitCode before bootstrap completed")
+                }
                 reachedBootstrap.await(500, TimeUnit.MILLISECONDS)
             }
             throw IOException("Tor bootstrap timed out")

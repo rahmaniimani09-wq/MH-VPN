@@ -1306,6 +1306,14 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        val automaticRefresh = object : Runnable {
+            override fun run() {
+                if (dialog.isShowing && !isFinishing && !isDestroyed) {
+                    refresh()
+                    mainHandler.postDelayed(this, 120_000L)
+                }
+            }
+        }
 
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1334,9 +1342,11 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { dialog.dismiss() }
         })
         root.addView(actions)
+        dialog.setOnDismissListener { mainHandler.removeCallbacks(automaticRefresh) }
         dialog.show()
         dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.92).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
         refresh()
+        mainHandler.postDelayed(automaticRefresh, 120_000L)
     }
 
     private fun updateConnectRingColor(color: Int) {
