@@ -305,7 +305,7 @@ object AutoConfigHarvester {
         val pool = Executors.newFixedThreadPool(48)
         val completion: CompletionService<ServerCandidate?> = ExecutorCompletionService(pool)
         rawLinks.forEachIndexed { idx, link ->
-            completion.submit<ServerCandidate?> {
+            completion.submit {
                 if (FreeOfficialCores.isAborted) return@submit null
                 parseAndTcpPing(link, idx)
             }
@@ -412,7 +412,7 @@ object AutoConfigHarvester {
         val fetchPool = Executors.newFixedThreadPool(feeds.size.coerceAtMost(16))
         val completion = ExecutorCompletionService<List<String>>(fetchPool)
         feeds.forEach { url ->
-            completion.submit<List<String>> {
+            completion.submit {
                 if (FreeOfficialCores.isAborted) return@submit emptyList()
                 try {
                     val req = Request.Builder()
