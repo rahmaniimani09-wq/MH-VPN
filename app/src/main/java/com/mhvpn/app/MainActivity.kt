@@ -1344,7 +1344,7 @@ class MainActivity : AppCompatActivity() {
                         .setNegativeButton("بستن", null)
                         .show()
                     else -> {
-                        var feedItems = items
+                        var feedItems: List<AnnouncementsClient.Announcement> = items.orEmpty()
                         var unreadIds = AnnouncementsClient.unreadIds(this, feedItems)
                         var feedStale = isStale
                         val content = LinearLayout(this).apply {
