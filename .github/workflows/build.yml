@@ -1,4 +1,4 @@
-name: Build MH VPN v2.1.7
+name: Build MH VPN v2.1.6
 
 on:
   push:
@@ -318,18 +318,7 @@ jobs:
                  "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libtunnelbear.so"
 
       - name: Build Release APK
-        shell: bash
-        run: |
-          set +e
-          gradle assembleRelease --stacktrace --console=plain > /tmp/gradle-build.log 2>&1
-          build_status=$?
-          if [ "$build_status" -ne 0 ]; then
-            echo "=== Compiler/build diagnostics ==="
-            grep -E '(^e: |^w: |error:|Unresolved reference|Compilation error|What went wrong:)' /tmp/gradle-build.log | tail -n 80 || true
-            echo "=== Build failure tail ==="
-            tail -n 35 /tmp/gradle-build.log
-          fi
-          exit "$build_status"
+        run: gradle assembleRelease --stacktrace
 
       - name: Verify required engine cores are packaged
         shell: bash
@@ -376,27 +365,26 @@ jobs:
 
       - name: Rename Release APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.1.7.apk
+          cp app/build/outputs/apk/release/app-release.apk MH-VPN-v2.1.6.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MH-VPN-v2.1.7
-          path: MH-VPN-v2.1.7.apk
+          name: MH-VPN-v2.1.6
+          path: MH-VPN-v2.1.6.apk
 
-      - name: Publish GitHub Release v2.1.7
+      - name: Publish GitHub Release v2.1.6
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.1.7
-          name: MH VPN v2.1.7
+          tag_name: v2.1.6
+          name: MH VPN v2.1.6
           body: |
-            - افزودن فید اعلان‌ها با جست‌وجو، فیلترها، ذخیره آفلاین، خواندن/نخوانده، اشتراک‌گذاری و یادآوری
-            - افزودن اعلان‌های تازه با تنظیمات اعلان و ساعات سکوت
-            - افزودن جست‌وجوی مکان‌ها و بخش علاقه‌مندی برای مناطق سرور
-            - افزودن تاریخچه و تقویم نشست‌های VPN با فیلتر موتور، جزئیات، خلاصه ماه و اشتراک گزارش
-            - افزودن آمار محلی نشست‌ها شامل نمودارها، مقایسه بازه‌ها، الگوهای اتصال، هدف روزانه و زنجیره روزهای اتصال
-            - افزودن ارسال اختیاری گزارش‌های تشخیصی با حذف اطلاعات حساس
-            - نسخه 2.1.7 • نصب مستقیم روی نسخه قبلی با کلید امضای دائمی
-          files: MH-VPN-v2.1.7.apk
+            - WARP و WireGuard شخصی به endpointهای sing-box 1.12.25 مهاجرت کردند؛ آزمون endpoint واقعی و پورت‌های جایگزین باقی است
+            - کانفیگ‌های WireGuard تک‌endpoint و چندendpoint در CI با sing-box check اعتبارسنجی می‌شوند
+            - هسته‌های اصلی و داده‌های Geo با نسخه و checksum ثابت دریافت می‌شوند
+            - حالت OpenVPN سازگار با TunnelBear صریحاً غیررسمی است؛ سازگاری حساب/میزبان نیازمند آزمون واقعی شبکه است
+            - انیمیشن یلدا با frame callback و redraw مجزای ذرات روان‌تر و کم‌هزینه‌تر شد
+            - نسخه 2.1.6 • نصب مستقیم روی نسخه قبلی با کلید امضای دائمی
+          files: MH-VPN-v2.1.6.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
