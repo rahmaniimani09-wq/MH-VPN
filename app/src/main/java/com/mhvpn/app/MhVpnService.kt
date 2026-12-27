@@ -131,7 +131,7 @@ class MhVpnService : VpnService() {
                 FreeOfficialCores.isAborted = true
                 workerExecutor.execute {
                     disconnectInternal(stopSelfAfter = false)
-                    connectInternal(forceNextServer = true)
+                    connectSafely(forceNextServer = true)
                 }
             }
             ACTION_CONNECT -> {
@@ -141,7 +141,7 @@ class MhVpnService : VpnService() {
                 }
                 rawPumpRecoveryAttempts = 0
                 workerExecutor.execute {
-                    connectInternal(forceNextServer = false)
+                    connectSafely(forceNextServer = false)
                 }
             }
         }
@@ -149,7 +149,27 @@ class MhVpnService : VpnService() {
     }
 
 
+    private fun connectSafely(forceNextServer: Boolean) {
+        val engineMode = NetworkSmartAnalyzer.getSavedEngineMode(this)
+        val startedAt = SystemClock.elapsedRealtime()
+        try {
+            connectInternal(forceNextServer)
+        } catch (_: Throwable) {
+            if (!FreeOfficialCores.isAborted) {
+                DiagnosticsReporter.recordConnectionFailure(
+                    this,
+                    engineMode,
+                    "VPN_START_FAILED",
+                    SystemClock.elapsedRealtime() - startedAt
+                )
+            }
+            appendLog("✕ اتصال برقرار نشد.")
+            runCatching { disconnectInternal(stopSelfAfter = true) }
+        }
+    }
+
     private fun connectInternal(forceNextServer: Boolean) {
+        val attemptStartedAt = SystemClock.elapsedRealtime()
         FreeOfficialCores.isAborted = false
         currentState = STATE_CONNECTING
         connectedSinceMs = 0L
@@ -264,6 +284,14 @@ class MhVpnService : VpnService() {
         }
 
         if (socksPort <= 0 || FreeOfficialCores.isAborted) {
+            if (!FreeOfficialCores.isAborted) {
+                DiagnosticsReporter.recordConnectionFailure(
+                    this,
+                    engineMode,
+                    "VPN_START_FAILED",
+                    SystemClock.elapsedRealtime() - attemptStartedAt
+                )
+            }
             appendLog("✕ اتصال برقرار نشد یا لغو شد.")
             disconnectInternal(stopSelfAfter = true)
             return
@@ -287,6 +315,14 @@ class MhVpnService : VpnService() {
             startTun2Socks(socksPort, tunnelDns, tunnelMtu)
         }
         if (!tunOk || FreeOfficialCores.isAborted) {
+            if (!FreeOfficialCores.isAborted) {
+                DiagnosticsReporter.recordConnectionFailure(
+                    this,
+                    engineMode,
+                    "TUNNEL_NOT_READY",
+                    SystemClock.elapsedRealtime() - attemptStartedAt
+                )
+            }
             appendLog("✕ خطا در راه‌اندازی تونل سیستم.")
             disconnectInternal(stopSelfAfter = true)
             return
@@ -294,6 +330,16 @@ class MhVpnService : VpnService() {
 
         currentState = STATE_CONNECTED
         connectedSinceMs = System.currentTimeMillis()
+        if (currentState == STATE_CONNECTED) {
+            runCatching {
+                VpnSessionHistory.begin(
+                    this,
+                    connectedSinceMs,
+                    sessionHistoryRegion(engineMode, preferredCountry),
+                    activeEngineLabel
+                )
+            }
+        }
 
         when (engineMode) {
             5 -> {
@@ -354,7 +400,21 @@ class MhVpnService : VpnService() {
                 }
             }, "mh-exit-ip").apply { isDaemon = true }.start()
         }
+        DiagnosticsReporter.recordConnectionSuccess(
+            this,
+            engineMode,
+            SystemClock.elapsedRealtime() - attemptStartedAt
+        )
         notifyUi()
+    }
+
+    private fun sessionHistoryRegion(engineMode: Int, selectedRegion: String): String {
+        if (engineMode == TunnelBearEngine.MODE) return TunnelBearEngine.getCountry(this).label
+        if (selectedRegion.isNotBlank() && selectedRegion != "ALL") return selectedRegion
+        return when (engineMode) {
+            WireGuardProfile.MODE, PublicWireGuardEngine.MODE -> "پروفایل WireGuard"
+            else -> "خودکار"
+        }
     }
 
     private fun startWarpWireGuard(socksPort: Int): Int {
@@ -670,13 +730,19 @@ class MhVpnService : VpnService() {
         runCatching { rawBridge?.close() }
         rawBridge = null
         if (currentState == STATE_CONNECTED) {
+            DiagnosticsReporter.recordConnectionFailure(
+                this,
+                activeEngineMode,
+                "CORE_EXITED",
+                System.currentTimeMillis() - connectedSinceMs
+            )
             if (rawPumpRecoveryAttempts < 1) {
                 rawPumpRecoveryAttempts++
                 appendLog("⚠ مسیر تونل اختصاصی بسته شد ($reason)؛ یک بار اتصال دوباره آزمایش می‌شود...")
                 workerExecutor.execute {
                     if (currentState == STATE_CONNECTED) {
                         disconnectInternal(stopSelfAfter = false)
-                        connectInternal(forceNextServer = false)
+                        connectSafely(forceNextServer = false)
                     }
                 }
             } else {
@@ -710,6 +776,7 @@ class MhVpnService : VpnService() {
 
 
     private fun disconnectInternal(stopSelfAfter: Boolean) {
+        val wasConnected = currentState == STATE_CONNECTED
         unregisterUnderlyingNetworkWatcher()
         stopStatsMonitor()
         stopTun2Socks()
@@ -719,6 +786,9 @@ class MhVpnService : VpnService() {
         TunnelBearEngine.stop()
         FreeOfficialCores.stopAll()
 
+        if (wasConnected) {
+            runCatching { VpnSessionHistory.finish(this, System.currentTimeMillis()) }
+        }
         currentState = STATE_DISCONNECTED
         connectedSinceMs = 0L
         rxSpeedBps = 0L
@@ -825,13 +895,19 @@ class MhVpnService : VpnService() {
                                     if (autoRecoverySupported) {
                                         consecutiveProbeFailures++
                                         if (consecutiveProbeFailures >= 3 && currentState == STATE_CONNECTED) {
+                                            DiagnosticsReporter.recordConnectionFailure(
+                                                this,
+                                                activeEngineMode,
+                                                "CONNECTION_TIMEOUT",
+                                                System.currentTimeMillis() - connectedSinceMs
+                                            )
                                             consecutiveProbeFailures = 0
                                             appendLog(if (wireGuardRecovery) "⚠ تونل WireGuard پاسخ نمی‌دهد؛ اتصال هوشمند دوباره برقرار می‌شود..."
                                                 else "⚠ توقف عبور دیتا تشخیص داده شد؛ سوئیچ خودکار به سرور سریع بعدی...")
                                             workerExecutor.execute {
                                                 if (currentState == STATE_CONNECTED) {
                                                     disconnectInternal(stopSelfAfter = false)
-                                                    connectInternal(forceNextServer = autoFailoverSupported)
+                                                    connectSafely(forceNextServer = autoFailoverSupported)
                                                 }
                                             }
                                         }
@@ -895,7 +971,7 @@ class MhVpnService : VpnService() {
     private fun reconnectCurrent() {
         if (currentState != STATE_CONNECTED) return
         disconnectInternal(stopSelfAfter = false)
-        connectInternal(forceNextServer = false)
+        connectSafely(forceNextServer = false)
     }
 
     private fun computeUnderlyingNetworkType(cm: ConnectivityManager): String? {
