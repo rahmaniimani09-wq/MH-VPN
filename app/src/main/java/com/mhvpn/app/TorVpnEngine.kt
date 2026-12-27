@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Process as AndroidProcess
 import android.os.SystemClock
 import android.system.Os
-import android.system.OsConstants
 import io.github.center2055.onionhop.hev.TProxyService
 import java.io.File
 import java.io.IOException
@@ -224,7 +223,7 @@ object TorVpnEngine {
             runCatching { process.destroy() }
             val stopped = runCatching { process.waitFor(2, TimeUnit.SECONDS) }.getOrDefault(true)
             if (!stopped && process.isAlive) {
-                runCatching { Os.kill(process.pid().toInt(), OsConstants.SIGKILL) }
+                runCatching { process.destroyForcibly() }
                 runCatching { process.waitFor(1, TimeUnit.SECONDS) }
             }
         }
