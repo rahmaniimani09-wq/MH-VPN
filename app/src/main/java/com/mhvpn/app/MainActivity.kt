@@ -962,7 +962,7 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(185)
             ).apply { topMargin = dp(8) }
-            setOnScrollChangeListener { view, _, scrollY, _ ->
+            setOnScrollChangeListener { view, _, scrollY, _, _ ->
                 val childHeight = (view as ScrollView).getChildAt(0)?.height ?: 0
                 val distanceFromBottom = childHeight - (scrollY + view.height)
                 logAutoScroll = distanceFromBottom <= dp(24)
