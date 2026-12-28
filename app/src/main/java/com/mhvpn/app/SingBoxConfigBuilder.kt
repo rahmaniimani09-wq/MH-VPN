@@ -81,18 +81,20 @@ object SingBoxConfigBuilder {
         val dns = JSONObject().apply {
             put("servers", JSONArray().apply {
                 put(JSONObject().apply {
+                    put("type", "https")
                     put("tag", "remote-dns")
-                    put("address", "https://1.1.1.1/dns-query")
+                    put("server", "1.1.1.1")
+                    put("path", "/dns-query")
                     put("detour", "proxy-out")
                 })
                 put(JSONObject().apply {
+                    put("type", "local")
                     put("tag", "local-dns")
-                    put("address", "local")
-                    put("detour", "direct-out")
                 })
             })
             put("rules", JSONArray().apply {
                 put(JSONObject().apply {
+                    put("action", "route")
                     put("domain_suffix", JSONArray().put(".ir"))
                     put("server", "local-dns")
                 })
@@ -108,23 +110,22 @@ object SingBoxConfigBuilder {
                 put("tag", "mixed-in")
                 put("listen", "127.0.0.1")
                 put("listen_port", localSocksPort)
-                put("sniff", true)
-                put("sniff_override_destination", true)
             })
         }
 
         val outbounds = JSONArray().apply {
             for (proxy in proxyOutbounds) put(proxy)
             put(JSONObject().put("type", "direct").put("tag", "direct-out"))
-            put(JSONObject().put("type", "block").put("tag", "block-out"))
         }
 
         val routeRules = JSONArray().apply {
+            put(JSONObject().put("action", "sniff"))
             put(JSONObject().apply {
+                put("action", "reject")
                 put("ip_cidr", JSONArray().put("10.10.34.0/24").put("2001:4188:2:600::/64"))
-                put("outbound", "block-out")
             })
             put(JSONObject().apply {
+                put("action", "route")
                 put("domain_suffix", JSONArray().apply {
                     for (domain in AdBlock.TELEGRAM_EXCLUDED_DOMAINS) put(domain)
                 })
@@ -134,22 +135,24 @@ object SingBoxConfigBuilder {
                 val adDomains = JSONArray()
                 for (domain in AdBlock.BLOCKED_DOMAINS) adDomains.put(domain)
                 put(JSONObject().apply {
+                    put("action", "reject")
                     put("domain_suffix", adDomains)
-                    put("outbound", "block-out")
                 })
             }
             put(JSONObject().apply {
+                put("action", "route")
                 put("domain_suffix", JSONArray().put(".ir"))
                 put("outbound", "direct-out")
             })
             put(JSONObject().apply {
+                put("action", "route")
                 put("ip_is_private", true)
                 put("outbound", "direct-out")
             })
             put(JSONObject().apply {
-                put("network", "udp")
-                put("port", 443)
-                put("outbound", "block-out")
+                put("action", "reject")
+                put("network", JSONArray().put("udp"))
+                put("port", JSONArray().put(443))
             })
         }
 
@@ -248,8 +251,15 @@ object SingBoxConfigBuilder {
         val q = parseQuery(query)
         val security = q["security"] ?: "none"
         val net = q["type"] ?: "tcp"
+        val encryption = q["encryption"]?.trim()?.lowercase().orEmpty()
+        if (encryption.isNotEmpty() && encryption != "none") return null
         val sni = q["sni"]?.takeIf { it.isNotEmpty() } ?: q["host"]?.takeIf { it.isNotEmpty() } ?: host
         val fp = q["fp"]?.takeIf { it.isNotEmpty() } ?: "chrome"
+        val insecure = listOf("allowInsecure", "insecure", "allow_insecure").any { key ->
+            val value = q[key]?.lowercase()
+            value == "1" || value == "true"
+        }
+        val alpn = q["alpn"]?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
 
         return JSONObject().apply {
             put("type", "vless")
@@ -265,6 +275,8 @@ object SingBoxConfigBuilder {
                 put("tls", JSONObject().apply {
                     put("enabled", true)
                     put("server_name", sni)
+                    put("insecure", insecure)
+                    if (alpn.isNotEmpty()) put("alpn", JSONArray().apply { alpn.forEach { put(it) } })
                     put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
                     if (security == "reality") {
                         put("reality", JSONObject().apply {
@@ -290,6 +302,11 @@ object SingBoxConfigBuilder {
         val q = parseQuery(query)
         val sni = q["sni"]?.takeIf { it.isNotEmpty() } ?: q["host"]?.takeIf { it.isNotEmpty() } ?: host
         val fp = q["fp"]?.takeIf { it.isNotEmpty() } ?: "chrome"
+        val insecure = listOf("allowInsecure", "insecure", "allow_insecure").any { key ->
+            val value = q[key]?.lowercase()
+            value == "1" || value == "true"
+        }
+        val alpn = q["alpn"]?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
 
         return JSONObject().apply {
             put("type", "trojan")
@@ -300,6 +317,8 @@ object SingBoxConfigBuilder {
             put("tls", JSONObject().apply {
                 put("enabled", true)
                 put("server_name", sni)
+                put("insecure", insecure)
+                if (alpn.isNotEmpty()) put("alpn", JSONArray().apply { alpn.forEach { put(it) } })
                 put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
             })
             buildTransport(q["type"] ?: "tcp", q["host"], q["path"] ?: q["serviceName"])?.let { put("transport", it) }
@@ -318,6 +337,10 @@ object SingBoxConfigBuilder {
         val net = j.optString("net", "tcp")
         val tlsVal = j.optString("tls", "none")
         val sni = j.optString("sni", "").ifEmpty { j.optString("host", "").ifEmpty { host } }
+        val insecure = listOf("allowInsecure", "insecure").any { key ->
+            val value = j.optString(key).lowercase()
+            value == "1" || value == "true"
+        }
 
         return JSONObject().apply {
             put("type", "vmess")
@@ -331,6 +354,7 @@ object SingBoxConfigBuilder {
                 put("tls", JSONObject().apply {
                     put("enabled", true)
                     put("server_name", sni)
+                    put("insecure", insecure)
                     put("utls", JSONObject().put("enabled", true).put("fingerprint", "chrome"))
                 })
             }

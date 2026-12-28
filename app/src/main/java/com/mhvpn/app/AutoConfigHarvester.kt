@@ -6,9 +6,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.net.URI
 import java.net.URLDecoder
 import java.util.concurrent.CompletionService
 import java.util.concurrent.ConcurrentHashMap
@@ -29,20 +29,32 @@ object AutoConfigHarvester {
         var pingMs: Long
     )
 
-    // مخازن اصلی گیت‌هاب (تفکیک‌شده و پرسرعت) + ربات و باران وی‌پی‌ان
+    // مخازن اصلی (از مسیرهای جایگزین هم خوانده می‌شوند تا در شبکه‌های فیلترشده شانس بیشتر باشد)
     private val tier1GeneralFeeds = listOf(
+        "https://cdn.jsdelivr.net/gh/MMDMORGAN/MMD-LIST@main/mmdlist",
         "https://raw.githubusercontent.com/MMDMORGAN/MMD-LIST/refs/heads/main/mmdlist",
+        "https://cdn.jsdelivr.net/gh/mcodersir/DicodeConfigChecker@main/sub.txt",
         "https://raw.githubusercontent.com/mcodersir/DicodeConfigChecker/refs/heads/main/sub.txt",
         "https://cdn.jsdelivr.net/gh/MohammadBahemmat/V2ray-Collector@main/Tested.txt",
         "https://cdn.jsdelivr.net/gh/rzashakeri/v2ray-configs@main/configs/vless.txt",
         "https://cdn.jsdelivr.net/gh/SoliSpirit/v2ray-configs@main/Protocols/vless.txt",
+        "https://fastly.jsdelivr.net/gh/SoliSpirit/v2ray-configs@main/Protocols/vless.txt",
         "https://cdn.jsdelivr.net/gh/SoliSpirit/v2ray-configs@main/Protocols/vmess.txt",
         "https://cdn.jsdelivr.net/gh/SoliSpirit/v2ray-configs@main/Protocols/trojan.txt",
         "https://cdn.jsdelivr.net/gh/rzashakeri/v2ray-configs@main/configs/trojan.txt",
+        "https://cdn.jsdelivr.net/gh/rzashakeri/v2ray-configs@main/configs/vmess.txt",
         "https://cdn.jsdelivr.net/gh/itsyebekhe/PSG@main/config.txt",
         "https://cdn.jsdelivr.net/gh/mhcfpTopic/config@main/xray_final.txt",
         "https://cdn.jsdelivr.net/gh/patterniha/Free-Configs@main/configs.txt",
+        "https://cdn.jsdelivr.net/gh/barry-far/V2ray-Configs@main/All_Configs_Sub.txt",
+        "https://fastly.jsdelivr.net/gh/barry-far/V2ray-Configs@main/All_Configs_Sub.txt",
+        "https://cdn.jsdelivr.net/gh/Epodonios/v2ray-configs@main/All_Configs_Sub.txt",
+        "https://cdn.jsdelivr.net/gh/Pawdroid/Free-servers@main/sub",
+        "https://cdn.jsdelivr.net/gh/mahdibland/ShadowsocksAggregator@master/Eternity",
+        "https://cdn.jsdelivr.net/gh/SoliSpirit/v2ray-configs@main/Protocols/hysteria2.txt",
+        "https://cdn.jsdelivr.net/gh/SoliSpirit/v2ray-configs@main/Protocols/tuic.txt",
         "https://raw.githubusercontent.com/AppBaran/BaranVpn/main/server.txt",
+        "https://cdn.jsdelivr.net/gh/AppBaran/BaranVpn@main/server.txt",
         "https://free.alien7878.workers.dev/"
     )
 
@@ -53,6 +65,7 @@ object AutoConfigHarvester {
         "https://cdn.jsdelivr.net/gh/MohammadBahemmat/V2ray-Collector@main/Tested.txt",
         "https://cdn.jsdelivr.net/gh/rzashakeri/v2ray-configs@main/configs/vless.txt",
         "https://cdn.jsdelivr.net/gh/itsyebekhe/PSG@main/config.txt",
+        "https://cdn.jsdelivr.net/gh/barry-far/V2ray-Configs@main/All_Configs_Sub.txt",
         "https://free.alien7878.workers.dev/"
     )
 
@@ -62,6 +75,7 @@ object AutoConfigHarvester {
         "https://cdn.jsdelivr.net/gh/SoliSpirit/v2ray-configs@main/Protocols/vless.txt",
         "https://cdn.jsdelivr.net/gh/mhcfpTopic/config@main/xray_final.txt",
         "https://cdn.jsdelivr.net/gh/itsyebekhe/PSG@main/config.txt",
+        "https://cdn.jsdelivr.net/gh/barry-far/V2ray-Configs@main/All_Configs_Sub.txt",
         "https://free.alien7878.workers.dev/"
     )
 
@@ -71,6 +85,7 @@ object AutoConfigHarvester {
         "https://cdn.jsdelivr.net/gh/MohammadBahemmat/V2ray-Collector@main/Tested.txt",
         "https://cdn.jsdelivr.net/gh/SoliSpirit/v2ray-configs@main/Protocols/vmess.txt",
         "https://cdn.jsdelivr.net/gh/SoliSpirit/v2ray-configs@main/Protocols/trojan.txt",
+        "https://cdn.jsdelivr.net/gh/barry-far/V2ray-Configs@main/All_Configs_Sub.txt",
         "https://free.alien7878.workers.dev/"
     )
 
@@ -96,13 +111,21 @@ object AutoConfigHarvester {
     )
 
     private const val CACHE_TTL_MS = 2 * 60 * 1000L
-    private const val DEAD_TTL_MS = 3 * 60 * 1000L
+    private const val DEAD_TTL_MS = 90 * 1000L
+    private const val DNS_CACHE_TTL_MS = 2 * 60 * 1000L
+    private const val DNS_TIMEOUT_MS = 1500L
 
     private const val PREFS = "mh_vpn_harvest_state_v1"
     private const val KEY_DEAD = "dead"
 
+    private data class DnsEntry(val expiresAt: Long, val addresses: List<InetAddress>)
+
     private val cachedByMode = ConcurrentHashMap<String, Pair<Long, List<ServerCandidate>>>()
     private val deadEndpoints = ConcurrentHashMap<String, Long>()
+    private val dnsCache = ConcurrentHashMap<String, DnsEntry>()
+    private val dnsPool = Executors.newFixedThreadPool(32) { runnable ->
+        Thread(runnable, "mh-dns-resolve").apply { isDaemon = true }
+    }
     private val deadLoadLock = Any()
     @Volatile private var deadStateLoaded = false
 
@@ -175,25 +198,71 @@ object AutoConfigHarvester {
         return true
     }
 
+    private fun looksLikeIpLiteral(host: String): Boolean {
+        val h = host.trim().trim('[', ']')
+        if (h.isEmpty()) return false
+        if (h.all { it.isDigit() || it == '.' }) return true
+        return h.contains(':')
+    }
+
+    /** DNS is bounded and cached so a slow resolver cannot stall every ping worker on the device. */
+    private fun resolveHost(host: String): List<InetAddress> {
+        val key = host.trim().trim('[', ']').lowercase()
+        if (key.isEmpty()) return emptyList()
+        val now = System.currentTimeMillis()
+        dnsCache[key]?.let { entry ->
+            if (entry.expiresAt > now && entry.addresses.isNotEmpty()) return entry.addresses
+        }
+        if (looksLikeIpLiteral(key)) {
+            val direct = runCatching { listOf(InetAddress.getByName(key)) }.getOrDefault(emptyList())
+            if (direct.isNotEmpty()) {
+                dnsCache[key] = DnsEntry(now + 10 * 60 * 1000L, direct)
+            }
+            return direct
+        }
+        val future = dnsPool.submit<Array<InetAddress>> { InetAddress.getAllByName(key) }
+        val addresses = try {
+            future.get(DNS_TIMEOUT_MS, TimeUnit.MILLISECONDS).sortedBy { if (it.address.size == 4) 0 else 1 }
+        } catch (_: Throwable) {
+            future.cancel(true)
+            emptyList()
+        }
+        if (addresses.isNotEmpty()) {
+            dnsCache[key] = DnsEntry(now + DNS_CACHE_TTL_MS, addresses)
+        }
+        return addresses
+    }
+
     /** زمان برقراری TCP را می‌سنجد؛ برای پروتکل‌های UDP زمان ساختگی جایگزین نمی‌شود. */
     fun pingCandidate(
         candidate: ServerCandidate,
         context: Context? = null,
-        timeoutMs: Int = 1000
+        timeoutMs: Int = 1200
     ): ServerCandidate? {
         if (candidate.protocolType == "hysteria2" || candidate.protocolType == "tuic") {
             return candidate.copy(pingMs = -1L)
         }
-        return try {
-            val start = System.nanoTime()
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(candidate.host, candidate.port), timeoutMs)
+        val addresses = resolveHost(candidate.host)
+        if (addresses.isEmpty()) return null
+        val start = System.nanoTime()
+        var connected = false
+        var lastError: Throwable? = null
+        for (address in addresses) {
+            try {
+                Socket().use { socket ->
+                    socket.connect(InetSocketAddress(address, candidate.port), timeoutMs)
+                }
+                connected = true
+                break
+            } catch (t: Throwable) {
+                lastError = t
             }
-            candidate.copy(pingMs = ((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L))
-        } catch (_: Throwable) {
-            markDead(candidate, context)
-            null
         }
+        if (!connected) {
+            if (lastError != null) markDead(candidate, context)
+            return null
+        }
+        return candidate.copy(pingMs = ((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L))
     }
 
     private fun isLoopbackHost(host: String): Boolean {
@@ -282,7 +351,6 @@ object AutoConfigHarvester {
         val fetchResult = fetchFeedBatch(
             feeds = combinedFeeds,
             maxLinks = 360,
-            includeSingBoxOnly = (filterMode == "SINGBOX"),
             onProgress = onProgress,
             onProgressDetail = onProgressDetail,
             progressMsg = "دریافت هم‌زمان از مخازن پرسرعت و کانال‌های فعال..."
@@ -302,7 +370,7 @@ object AutoConfigHarvester {
         report("دریافت از ${fetchResult.feedsOk}/${fetchResult.feedsTotal} منبع: ${rawLinks.size} پیوند سرور", 46)
         report("سنجش هم‌زمان اتصال ${rawLinks.size} سرور کشف‌شده...", 48)
 
-        val pool = Executors.newFixedThreadPool(48)
+        val pool = Executors.newFixedThreadPool(64)
         val completion: CompletionService<ServerCandidate?> = ExecutorCompletionService(pool)
         rawLinks.forEachIndexed { idx, link ->
             completion.submit {
@@ -313,7 +381,7 @@ object AutoConfigHarvester {
 
         val seenEndpoints = HashSet<String>()
         val healthy = mutableListOf<ServerCandidate>()
-        val pingDeadline = System.currentTimeMillis() + 7000L
+        val pingDeadline = System.currentTimeMillis() + 9000L
         val total = rawLinks.size
         var completed = 0
         while (completed < total && !FreeOfficialCores.isAborted) {
@@ -341,12 +409,39 @@ object AutoConfigHarvester {
         if (context != null) runCatching { saveDeadToDisk(context) }
         lastHarvestHealthyCount = healthy.size
 
-        val sorted = if (filterMode == "SINGBOX") {
-            healthy.sortedWith(compareBy<ServerCandidate> {
+        // اگر فیلتر سریع TCP هیچ سروری پیدا نکرد، همان پیوندها را مستقیماً به هسته بده؛
+        // در شبکه‌های شلوغ ممکن است TCP پینگ زودتر از موعد تمام شود یا سرور دیر پاسخ دهد.
+        val tcpSorted = healthy
+            .filter { it.protocolType != "hysteria2" && it.protocolType != "tuic" }
+            .sortedBy { it.pingMs }
+        val udpSorted = healthy
+            .filter { it.protocolType == "hysteria2" || it.protocolType == "tuic" }
+            .sortedBy { it.pingMs }
+
+        if (tcpSorted.isEmpty() && !FreeOfficialCores.isAborted) {
+            val fallback = buildFallbackCandidates(rawLinks)
+            if (fallback.isNotEmpty()) {
+                fallback.forEach { deadEndpoints.remove("${it.host}:${it.port}") }
+                val combined = if (udpSorted.isEmpty()) fallback
+                else (udpSorted.take(4) + fallback).distinctBy { "${it.host}:${it.port}" }
+                lastHarvestedList = combined
+                lastHarvestAtMs = System.currentTimeMillis()
+                report(
+                    if (udpSorted.isEmpty()) "سرور سالم با پینگ سریع پیدا نشد؛ آزمون مستقیم ${fallback.size} نامزد..."
+                    else "سرور TCP سالم پیدا نشد؛ آزمون ${udpSorted.take(4).size} نامزد UDP و ${fallback.size} نامزد مستقیم...",
+                    94
+                )
+                return combined
+            }
+        }
+
+        val sorted = when (filterMode) {
+            "SINGBOX" -> healthy.sortedWith(compareBy<ServerCandidate> {
                 if (it.protocolType == "hysteria2" || it.protocolType == "tuic") 0 else 1
             }.thenBy { it.pingMs })
-        } else {
-            healthy.filter { it.protocolType != "hysteria2" && it.protocolType != "tuic" }.sortedBy { it.pingMs }
+            "REALITY", "CDN_WS" -> tcpSorted
+            else -> (tcpSorted.take(8) + udpSorted.take(4) + tcpSorted.drop(8))
+                .distinctBy { "${it.host}:${it.port}" }
         }
 
         // در دریافت تازه، فهرست نمایشی هم باید جایگزین شود؛ نتیجهٔ خالی نباید سرورهای قدیمی را نگه دارد.
@@ -386,6 +481,36 @@ object AutoConfigHarvester {
         return finalList
     }
 
+    private fun buildFallbackCandidates(rawLinks: List<String>): List<ServerCandidate> {
+        val parsed = ArrayList<ServerCandidate>()
+        val seen = HashSet<String>()
+        rawLinks.forEachIndexed { idx, link ->
+            val cand = parseCandidateOnly(link, 1200 + idx) ?: return@forEachIndexed
+            if (seen.add("${cand.host}:${cand.port}")) parsed.add(cand)
+        }
+        if (parsed.isEmpty()) return emptyList()
+        fun priority(candidate: ServerCandidate): Int = when (candidate.protocolType) {
+            "reality" -> 0
+            "tls", "xhttp" -> 1
+            "ws", "grpc" -> 2
+            "vmess" -> 3
+            "hysteria2", "tuic" -> 4
+            "ss" -> 5
+            else -> 6
+        }
+        val preferred = parsed.sortedBy { priority(it) }.take(4)
+        val preferredKeys = preferred.map { "${it.host}:${it.port}" }.toMutableSet()
+        val udp = parsed.filter {
+            (it.protocolType == "hysteria2" || it.protocolType == "tuic") &&
+                "${it.host}:${it.port}" !in preferredKeys
+        }.take(2)
+        udp.forEach { preferredKeys.add("${it.host}:${it.port}") }
+        val rest = parsed.filter { "${it.host}:${it.port}" !in preferredKeys }
+            .shuffled()
+            .take(4)
+        return (preferred + udp + rest).distinctBy { "${it.host}:${it.port}" }.take(8)
+    }
+
     private data class FeedFetchResult(
         val links: List<String>,
         val feedsOk: Int,
@@ -395,7 +520,6 @@ object AutoConfigHarvester {
     private fun fetchFeedBatch(
         feeds: List<String>,
         maxLinks: Int,
-        includeSingBoxOnly: Boolean,
         onProgress: (String) -> Unit,
         onProgressDetail: ((String, Int) -> Unit)?,
         progressMsg: String
@@ -417,7 +541,7 @@ object AutoConfigHarvester {
                 try {
                     val req = Request.Builder()
                         .url(url)
-                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) MH-VPN/2.1.8.1")
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) MH-VPN/2.1.8.2")
                         .build()
                     client.newCall(req).execute().use { resp ->
                         val body = resp.body?.string()?.trim().orEmpty()
@@ -439,7 +563,9 @@ object AutoConfigHarvester {
                                 l.startsWith("trojan://") ||
                                 l.startsWith("vmess://") ||
                                 l.startsWith("ss://") ||
-                                (includeSingBoxOnly && (l.startsWith("hysteria2://") || l.startsWith("hy2://") || l.startsWith("tuic://")))
+                                l.startsWith("hysteria2://") ||
+                                l.startsWith("hy2://") ||
+                                l.startsWith("tuic://")
                         }.shuffled().take(80)
                     }
                 } catch (_: Throwable) {
@@ -516,6 +642,77 @@ object AutoConfigHarvester {
         return sorted
     }
 
+    private data class ParsedUri(
+        val scheme: String,
+        val userInfo: String,
+        val host: String,
+        val port: Int,
+        val query: Map<String, String>
+    )
+
+    private fun splitHostPort(raw: String, defaultPort: Int = 443): Pair<String, Int>? {
+        val clean = raw.trim().substringBefore('/')
+        if (clean.isEmpty()) return null
+        val host: String
+        val portText: String
+        if (clean.startsWith('[')) {
+            val end = clean.indexOf(']')
+            if (end <= 1) return null
+            host = clean.substring(1, end)
+            portText = if (end + 1 < clean.length && clean[end + 1] == ':') {
+                clean.substring(end + 2)
+            } else defaultPort.toString()
+        } else {
+            val colon = clean.lastIndexOf(':')
+            if (colon < 0) {
+                host = clean
+                portText = defaultPort.toString()
+            } else if (clean.indexOf(':') != colon) {
+                return null
+            } else {
+                host = clean.substring(0, colon)
+                portText = clean.substring(colon + 1)
+            }
+        }
+        val port = portText.toIntOrNull() ?: return null
+        if (host.isBlank() || port !in 1..65535) return null
+        return host.trim('[', ']') to port
+    }
+
+    private fun decodeComponent(raw: String): String = try {
+        URLDecoder.decode(raw, "UTF-8")
+    } catch (_: Throwable) {
+        raw
+    }
+
+    private fun parseQueryParams(raw: String): Map<String, String> {
+        if (raw.isEmpty()) return emptyMap()
+        val params = LinkedHashMap<String, String>()
+        for (pair in raw.split('&')) {
+            if (pair.isEmpty()) continue
+            val eq = pair.indexOf('=')
+            if (eq < 0) params[decodeComponent(pair)] = ""
+            else params[decodeComponent(pair.substring(0, eq))] = decodeComponent(pair.substring(eq + 1))
+        }
+        return params
+    }
+
+    private fun parseStandardUri(raw: String): ParsedUri? {
+        if (!raw.contains("://")) return null
+        val clean = raw.substringBefore('#')
+        val scheme = clean.substringBefore("://").lowercase()
+        val rest = clean.substringAfter("://")
+        val queryIdx = rest.indexOf('?')
+        val main = if (queryIdx >= 0) rest.substring(0, queryIdx) else rest
+        val queryRaw = if (queryIdx >= 0) rest.substring(queryIdx + 1) else ""
+        val at = main.lastIndexOf('@')
+        if (at <= 0) return null
+        val userInfo = main.substring(0, at)
+        val hostPortRaw = main.substring(at + 1).substringBefore('/')
+        val (host, port) = splitHostPort(hostPortRaw) ?: return null
+        return ParsedUri(scheme, userInfo, host, port, parseQueryParams(queryRaw))
+    }
+
     fun parseCandidateOnly(uriStr: String, index: Int = 0): ServerCandidate? {
         return try {
             var host: String? = null
@@ -531,50 +728,62 @@ object AutoConfigHarvester {
                     host = obj.optString("add")
                     port = obj.optString("port", "443").toIntOrNull() ?: 443
                     tag = obj.optString("ps", "VMess Server")
-                    pType = if (obj.optString("net") == "ws") "ws" else "vmess"
+                    pType = when (obj.optString("net").lowercase()) {
+                        "ws" -> "ws"
+                        "xhttp", "splithttp" -> "xhttp"
+                        "grpc" -> "grpc"
+                        "httpupgrade" -> "httpupgrade"
+                        else -> if (obj.optString("tls").equals("tls", true)) "tls" else "vmess"
+                    }
                 }
                 lower.startsWith("ss://") -> {
                     val clean = uriStr.substringBefore("#")
-                    tag = try { URLDecoder.decode(uriStr.substringAfter("#", "SS Server"), "UTF-8") } catch (_: Exception) { "SS Server" }
+                    tag = decodeComponent(uriStr.substringAfter("#", "SS Server"))
                     val body = clean.substringAfter("://")
                     val hostPort = if (body.contains("@")) {
                         body.substringAfter("@").substringBefore("?")
                     } else {
                         decodeBase64Safe(body.substringBefore("?"))?.substringAfter("@") ?: return null
                     }
-                    host = hostPort.substringBefore(":")
-                    port = hostPort.substringAfter(":", "443").toIntOrNull() ?: 443
+                    val parsedHostPort = splitHostPort(hostPort, 443) ?: return null
+                    host = parsedHostPort.first
+                    port = parsedHostPort.second
                     pType = "ss"
                 }
                 lower.startsWith("hysteria2://") || lower.startsWith("hy2://") -> {
                     val clean = uriStr.substringBefore("#")
-                    tag = try { URLDecoder.decode(uriStr.substringAfter("#", "Hysteria2"), "UTF-8") } catch (_: Exception) { "Hysteria2" }
+                    tag = decodeComponent(uriStr.substringAfter("#", "Hysteria2"))
                     val afterAt = clean.substringAfter("@", "").substringBefore("?").substringBefore("/")
-                    host = afterAt.substringBefore(":").trim('[', ']')
-                    port = afterAt.substringAfter(":", "443").toIntOrNull() ?: 443
+                    val parsedHostPort = splitHostPort(afterAt, 443) ?: return null
+                    host = parsedHostPort.first
+                    port = parsedHostPort.second
                     pType = "hysteria2"
                 }
                 lower.startsWith("tuic://") -> {
                     val clean = uriStr.substringBefore("#")
-                    tag = try { URLDecoder.decode(uriStr.substringAfter("#", "TUIC"), "UTF-8") } catch (_: Exception) { "TUIC" }
+                    tag = decodeComponent(uriStr.substringAfter("#", "TUIC"))
                     val afterAt = clean.substringAfter("@", "").substringBefore("?").substringBefore("/")
-                    host = afterAt.substringBefore(":").trim('[', ']')
-                    port = afterAt.substringAfter(":", "443").toIntOrNull() ?: 443
+                    val parsedHostPort = splitHostPort(afterAt, 443) ?: return null
+                    host = parsedHostPort.first
+                    port = parsedHostPort.second
                     pType = "tuic"
                 }
                 else -> {
-                    val clean = uriStr.substringBefore("#")
                     val tagRaw = uriStr.substringAfter("#", "Auto Server")
-                    tag = try { URLDecoder.decode(tagRaw, "UTF-8") } catch (_: Exception) { tagRaw }
-                    val uri = URI(clean)
-                    host = uri.host
-                    port = if (uri.port > 0) uri.port else 443
-                    val q = uri.rawQuery.orEmpty().lowercase()
+                    tag = decodeComponent(tagRaw)
+                    val parsed = parseStandardUri(uriStr) ?: return null
+                    host = parsed.host
+                    port = parsed.port
+                    val q = parsed.query
+                    val security = q["security"]?.lowercase().orEmpty()
+                    val transport = q["type"]?.lowercase().orEmpty()
                     pType = when {
-                        q.contains("security=reality") -> "reality"
-                        q.contains("type=ws") -> "ws"
-                        q.contains("type=xhttp") || q.contains("type=splithttp") -> "xhttp"
-                        q.contains("security=tls") -> "tls"
+                        security == "reality" -> "reality"
+                        transport == "ws" || transport == "websocket" -> "ws"
+                        transport == "xhttp" || transport == "splithttp" -> "xhttp"
+                        transport == "grpc" -> "grpc"
+                        transport == "httpupgrade" -> "httpupgrade"
+                        security == "tls" -> "tls"
                         else -> "other"
                     }
                 }
@@ -591,7 +800,7 @@ object AutoConfigHarvester {
     private fun parseAndTcpPing(uriStr: String, index: Int): ServerCandidate? {
         val cand = parseCandidateOnly(uriStr, index) ?: return null
         if (isDead(cand)) return null
-        return pingCandidate(cand)
+        return pingCandidate(cand, timeoutMs = 1500)
     }
 
     private fun detectCountryFromTag(tag: String): String {
@@ -631,11 +840,24 @@ object AutoConfigHarvester {
                     val obj = JSONObject(jsonStr)
                     val host = obj.optString("add")
                     val port = obj.optString("port", "443").toIntOrNull() ?: 443
-                    val net = obj.optString("net", "tcp").ifBlank { "tcp" }
-                    val tls = obj.optString("tls", "none").ifBlank { "none" }
+                    val net = when (obj.optString("net", "tcp").ifBlank { "tcp" }.lowercase()) {
+                        "tcp", "raw" -> "tcp"
+                        "ws", "websocket" -> "ws"
+                        "xhttp", "splithttp" -> "xhttp"
+                        "grpc" -> "grpc"
+                        "httpupgrade" -> "httpupgrade"
+                        // Xray 26 removed legacy h2/HTTP transport; let sing-box handle those.
+                        "h2", "http", "quic" -> return null
+                        else -> return null
+                    }
+                    val tls = obj.optString("tls", "none").ifBlank { "none" }.lowercase()
                     val sni = obj.optString("sni").ifBlank { obj.optString("host").ifBlank { host } }
                     val path = obj.optString("path", "/").ifBlank { "/" }
                     val wsHost = obj.optString("host").ifBlank { sni }
+                    val insecure = tls == "tls" && (
+                        obj.optString("allowInsecure") == "1" || obj.optString("allowInsecure").equals("true", true) ||
+                            obj.optString("insecure") == "1" || obj.optString("insecure").equals("true", true)
+                        )
 
                     proxyOutbound.put("protocol", "vmess")
                     val userObj = JSONObject().apply {
@@ -661,8 +883,19 @@ object AutoConfigHarvester {
                                 put("tcpFastOpen", true)
                             }
                         })
-                        if (tls == "tls") put("tlsSettings", JSONObject().apply { put("serverName", sni); put("fingerprint", "chrome") })
-                        if (net == "ws") put("wsSettings", JSONObject().apply { put("path", path); put("headers", JSONObject().put("Host", wsHost)) })
+                        if (tls == "tls") put("tlsSettings", JSONObject().apply {
+                            put("serverName", sni)
+                            put("fingerprint", "chrome")
+                            if (insecure) put("allowInsecure", true)
+                            val alpn = obj.optString("alpn").split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                            if (alpn.isNotEmpty()) put("alpn", JSONArray().apply { alpn.forEach { put(it) } })
+                        })
+                        when (net) {
+                            "ws" -> put("wsSettings", JSONObject().apply { put("path", path); put("headers", JSONObject().put("Host", wsHost)) })
+                            "xhttp" -> put("xhttpSettings", JSONObject().apply { put("path", path); put("host", wsHost) })
+                            "httpupgrade" -> put("httpupgradeSettings", JSONObject().apply { put("path", path); put("host", wsHost) })
+                            "grpc" -> put("grpcSettings", JSONObject().put("serviceName", obj.optString("path", "")))
+                        }
                     })
                 }
 
@@ -672,19 +905,23 @@ object AutoConfigHarvester {
                     val hostPort: String
                     if (clean.contains("@")) {
                         val userPart = clean.substringBefore("@")
-                        decodedPart = if (userPart.contains(":")) userPart else (decodeBase64Safe(userPart) ?: return null)
+                        decodedPart = if (userPart.contains(":")) decodeComponent(userPart)
+                        else (decodeBase64Safe(userPart) ?: return null)
                         hostPort = clean.substringAfter("@").substringBefore("?")
                     } else {
                         val full = decodeBase64Safe(clean.substringBefore("?")) ?: return null
                         decodedPart = full.substringBefore("@")
                         hostPort = full.substringAfter("@")
                     }
+                    val (serverHost, serverPort) = splitHostPort(hostPort, 443) ?: return null
+                    val sep = decodedPart.indexOf(':')
+                    if (sep <= 0) return null
                     proxyOutbound.put("protocol", "shadowsocks")
                     proxyOutbound.put("settings", JSONObject().put("servers", JSONArray().put(JSONObject().apply {
-                        put("address", hostPort.substringBefore(":"))
-                        put("port", hostPort.substringAfter(":", "443").toIntOrNull() ?: 443)
-                        put("method", decodedPart.substringBefore(":"))
-                        put("password", decodedPart.substringAfter(":"))
+                        put("address", serverHost)
+                        put("port", serverPort)
+                        put("method", decodedPart.substring(0, sep))
+                        put("password", decodedPart.substring(sep + 1))
                     })))
                     proxyOutbound.put("streamSettings", JSONObject().apply {
                         put("sockopt", JSONObject().apply {
@@ -695,31 +932,41 @@ object AutoConfigHarvester {
                 }
 
                 else -> {
-                    val clean = raw.substringBefore("#")
-                    val uri = URI(clean)
-                    val userInfo = uri.userInfo ?: return null
-                    val host = uri.host ?: return null
-                    val port = if (uri.port > 0) uri.port else 443
-                    val queryParams = (uri.rawQuery ?: "").split("&").mapNotNull {
-                        val idx = it.indexOf('=')
-                        if (idx > 0) it.substring(0, idx) to URLDecoder.decode(it.substring(idx + 1), "UTF-8") else null
-                    }.toMap()
-
-                    val security = queryParams["security"] ?: "none"
-                    val networkRaw = queryParams["type"] ?: "tcp"
-                    val network = if (networkRaw == "splithttp") "xhttp" else networkRaw
+                    val parsed = parseStandardUri(raw) ?: return null
+                    if (parsed.scheme != "vless" && parsed.scheme != "trojan") return null
+                    val userInfo = parsed.userInfo
+                    val host = parsed.host
+                    val port = parsed.port
+                    val queryParams = parsed.query
+                    val security = (queryParams["security"] ?: "none").lowercase()
+                    val networkRaw = (queryParams["type"] ?: "tcp").lowercase()
+                    val network = when (networkRaw) {
+                        "", "tcp", "raw" -> "tcp"
+                        "ws", "websocket" -> "ws"
+                        "xhttp", "splithttp" -> "xhttp"
+                        "grpc" -> "grpc"
+                        "httpupgrade" -> "httpupgrade"
+                        "h2", "http", "quic" -> return null
+                        else -> return null
+                    }
                     val sni = (queryParams["sni"] ?: queryParams["host"] ?: host).ifBlank { host }
                     val fp = (queryParams["fp"] ?: "chrome").ifBlank { "chrome" }
                     val pbk = queryParams["pbk"] ?: ""
                     val sid = queryParams["sid"] ?: ""
                     val path = (queryParams["path"] ?: "/").ifBlank { "/" }
                     val wsHost = (queryParams["host"] ?: sni).ifBlank { sni }
+                    val insecure = listOf("allowInsecure", "insecure", "allow_insecure").any { key ->
+                        val value = queryParams[key]?.lowercase()
+                        value == "1" || value == "true"
+                    }
+                    val alpn = (queryParams["alpn"] ?: "")
+                        .split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
-                    if (clean.startsWith("vless://", true)) {
+                    if (parsed.scheme == "vless") {
                         proxyOutbound.put("protocol", "vless")
                         val userObj = JSONObject().apply {
                             put("id", userInfo)
-                            put("encryption", "none")
+                            put("encryption", queryParams["encryption"]?.takeIf { it.isNotBlank() } ?: "none")
                             if (security == "reality" || security == "tls") {
                                 val flow = queryParams["flow"].orEmpty()
                                 if (flow.isNotBlank()) put("flow", flow)
@@ -730,14 +977,14 @@ object AutoConfigHarvester {
                             put("port", port)
                             put("users", JSONArray().put(userObj))
                         })))
-                    } else if (clean.startsWith("trojan://", true)) {
+                    } else {
                         proxyOutbound.put("protocol", "trojan")
                         proxyOutbound.put("settings", JSONObject().put("servers", JSONArray().put(JSONObject().apply {
                             put("address", host)
                             put("port", port)
-                            put("password", URLDecoder.decode(userInfo, "UTF-8"))
+                            put("password", decodeComponent(userInfo))
                         })))
-                    } else return null
+                    }
 
                     // فرگمنت فقط روی TLS+WS/TCP اعمال شود و روی Reality خاموش بماند تا سرعت نیفتد
                     useFrag = (fragmentMode > 0 && security == "tls" && (network == "tcp" || network == "ws"))
@@ -753,17 +1000,56 @@ object AutoConfigHarvester {
                             }
                         })
                         if (security == "tls") {
-                            put("tlsSettings", JSONObject().apply { put("serverName", sni); put("fingerprint", fp) })
+                            put("tlsSettings", JSONObject().apply {
+                                put("serverName", sni)
+                                put("fingerprint", fp)
+                                if (insecure) put("allowInsecure", true)
+                                if (alpn.isNotEmpty()) put("alpn", JSONArray().apply { alpn.forEach { put(it) } })
+                            })
                         } else if (security == "reality") {
                             if (pbk.isBlank()) return null
                             put("realitySettings", JSONObject().apply {
-                                put("serverName", sni); put("fingerprint", fp); put("publicKey", pbk); put("shortId", sid)
+                                put("serverName", sni)
+                                put("fingerprint", fp)
+                                put("publicKey", pbk)
+                                put("shortId", sid)
+                                val spx = queryParams["spx"].orEmpty()
+                                if (spx.isNotBlank()) put("spiderX", spx)
                             })
                         }
                         when (network) {
-                            "ws" -> put("wsSettings", JSONObject().apply { put("path", path); put("headers", JSONObject().put("Host", wsHost)) })
-                            "xhttp" -> put("xhttpSettings", JSONObject().apply { put("path", path); put("host", wsHost) })
-                            "grpc" -> put("grpcSettings", JSONObject().put("serviceName", queryParams["serviceName"] ?: ""))
+                            "ws" -> put("wsSettings", JSONObject().apply {
+                                put("path", path)
+                                put("headers", JSONObject().put("Host", wsHost))
+                            })
+                            "xhttp" -> put("xhttpSettings", JSONObject().apply {
+                                put("path", path)
+                                put("host", wsHost)
+                                val mode = queryParams["mode"].orEmpty()
+                                if (mode.isNotBlank()) put("mode", mode)
+                            })
+                            "grpc" -> put("grpcSettings", JSONObject().apply {
+                                put("serviceName", queryParams["serviceName"] ?: "")
+                                if (queryParams["mode"] == "multi") put("multiMode", true)
+                            })
+                            "httpupgrade" -> put("httpupgradeSettings", JSONObject().apply {
+                                put("path", path)
+                                put("host", wsHost)
+                            })
+                            "tcp" -> {
+                                val headerType = (queryParams["headerType"] ?: "none").lowercase()
+                                if (headerType == "http") {
+                                    put("tcpSettings", JSONObject().apply {
+                                        put("header", JSONObject().apply {
+                                            put("type", "http")
+                                            put("request", JSONObject().apply {
+                                                put("path", JSONArray().put(path))
+                                                put("headers", JSONObject().put("Host", JSONArray().put(wsHost)))
+                                            })
+                                        })
+                                    })
+                                }
+                            }
                         }
                     })
                 }

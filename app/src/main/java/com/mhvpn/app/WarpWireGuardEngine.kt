@@ -276,7 +276,7 @@ object WarpWireGuardEngine {
             put("tag", tag)
             put("system", false)
             put("mtu", MTU)
-            put("address", JSONArray(addresses.toString()))
+            put("address", addresses)
             put("private_key", privateKey)
             put("peers", JSONArray().put(peer))
         }

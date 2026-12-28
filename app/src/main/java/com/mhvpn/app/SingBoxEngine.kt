@@ -203,13 +203,23 @@ object SingBoxEngine {
         val targets = listOf("www.gstatic.com", "www.cloudflare.com")
         var successfulHost: String? = null
         var successfulPing = -1L
-        for (host in targets) {
-            val ping = tlsHandshakeThroughSocks(port, host, 2800)
-            if (ping > 0L) {
-                successfulHost = host
-                successfulPing = ping
-                break
+        val probePool = java.util.concurrent.Executors.newFixedThreadPool(targets.size)
+        try {
+            val futures = targets.map { host ->
+                probePool.submit<Pair<String, Long>> {
+                    host to tlsHandshakeThroughSocks(port, host, 2800)
+                }
             }
+            for (future in futures) {
+                val result = runCatching { future.get(3200, TimeUnit.MILLISECONDS) }.getOrNull() ?: continue
+                if (result.second > 0L) {
+                    successfulHost = result.first
+                    successfulPing = result.second
+                    break
+                }
+            }
+        } finally {
+            probePool.shutdownNow()
         }
         if (successfulHost == null) {
             return RealProbeResult(false, -1L, 0L, "TLS probe failed for ${targets.joinToString(", ")}")

@@ -1,4 +1,4 @@
-name: Build MH VPN v2.1.8.1
+name: Build MH VPN v2.1.8.2
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: Sign separate ARM32 and ARM64 fresh-install APKs and publish both in Release v2.1.8.1
+        description: Sign separate ARM32 and ARM64 fresh-install APKs and publish both in Release v2.1.8.2
         required: true
         type: boolean
         default: false
@@ -410,22 +410,22 @@ jobs:
       - name: Name signed split reissue APKs
         if: ${{ github.event_name == 'push' || inputs.publish_release }}
         run: |
-          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk MH-VPN-v2.1.8.1-reissued-arm64-v8a.apk
-          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk MH-VPN-v2.1.8.1-reissued-armeabi-v7a.apk
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk MH-VPN-v2.1.8.2-reissued-arm64-v8a.apk
+          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk MH-VPN-v2.1.8.2-reissued-armeabi-v7a.apk
 
-      - name: Publish split assets to v2.1.8.1 Release
+      - name: Publish split assets to v2.1.8.2 Release
         if: ${{ github.event_name == 'push' || inputs.publish_release }}
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v2.1.8.1
+          RELEASE_TAG: v2.1.8.2
         run: |
           set -euo pipefail
           if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-              --title "MH VPN v2.1.8.1" \
-              --notes "MH VPN 2.1.8.1: عیب‌یابی دقیق‌تر هسته‌ها و تونل Tor، آزمون اتصال مستقل از سایت‌های شبکه‌های اجتماعی، و جلوگیری از پرش گزارش زنده."
+              --title "MH VPN v2.1.8.2" \
+              --notes "MH VPN 2.1.8.2: رفع اتصال سرورها و هسته‌ها، سازگاری کامل sing-box 1.14 و Xray جدید، و اسکرول خودکار فقط داخل کادر گزارش زنده."
           fi
           gh release upload "$RELEASE_TAG" \
-            MH-VPN-v2.1.8.1-reissued-arm64-v8a.apk \
-            MH-VPN-v2.1.8.1-reissued-armeabi-v7a.apk \
+            MH-VPN-v2.1.8.2-reissued-arm64-v8a.apk \
+            MH-VPN-v2.1.8.2-reissued-armeabi-v7a.apk \
             --repo "$GITHUB_REPOSITORY" --clobber

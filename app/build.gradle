@@ -35,8 +35,8 @@ android {
         applicationId "com.mhvpn.app"
         minSdk 29
         targetSdk 34
-        versionCode 2109
-        versionName "2.1.8.1"
+        versionCode 2110
+        versionName "2.1.8.2"
 
     }
 

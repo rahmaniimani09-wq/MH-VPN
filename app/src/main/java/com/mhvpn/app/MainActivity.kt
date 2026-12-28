@@ -433,6 +433,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun maybeRefreshServersInBackground(force: Boolean) {
         if (isFinishing || isDestroyed) return
+        if (MhVpnService.currentState != MhVpnService.STATE_DISCONNECTED) return
         if (!force && !NetworkSmartAnalyzer.isAutoRefreshEnabled(this)) return
         val age = System.currentTimeMillis() - AutoConfigHarvester.lastHarvestAtMs
         val needsRefresh = AutoConfigHarvester.lastHarvestedList.isEmpty() ||
@@ -443,6 +444,7 @@ class MainActivity : AppCompatActivity() {
 
         bgExecutor.execute {
             try {
+                if (MhVpnService.currentState != MhVpnService.STATE_DISCONNECTED) return@execute
                 AutoConfigHarvester.harvestAndRankServers(
                     context = this@MainActivity,
                     preferredCountry = "ALL",
@@ -918,8 +920,12 @@ class MainActivity : AppCompatActivity() {
                 logScrollView.visibility = if (logsExpanded) View.VISIBLE else View.GONE
                 text = if (logsExpanded) "📋 گزارش زنده اتصال ▴" else "📋 گزارش زنده اتصال ▾"
                 if (logsExpanded) {
-                    // Opening the nested log view must not move the outer VPN page or jump to the newest line.
-                    logAutoScroll = false
+                    // Scroll only the log box to the newest line; the outer VPN page stays where it was.
+                    logAutoScroll = true
+                    logScrollView.post {
+                        followLogsToBottom()
+                        mainPageScroll.scrollTo(0, previousPageScroll)
+                    }
                     mainPageScroll.post {
                         mainPageScroll.scrollTo(0, previousPageScroll)
                         mainPageScroll.postOnAnimation {
@@ -970,29 +976,18 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(185)
             ).apply { topMargin = dp(8) }
-            var logTouchActive = false
             setOnScrollChangeListener { view, _, scrollY, _, _ ->
-                if (logTouchActive) {
-                    val childHeight = (view as ScrollView).getChildAt(0)?.height ?: 0
-                    val distanceFromBottom = childHeight - (scrollY + view.height)
-                    logAutoScroll = distanceFromBottom <= dp(24)
-                }
+                val childHeight = (view as ScrollView).getChildAt(0)?.height ?: 0
+                val distanceFromBottom = childHeight - (scrollY + view.height)
+                logAutoScroll = distanceFromBottom <= dp(24)
             }
             setOnTouchListener { view, event ->
                 when (event.actionMasked) {
                     android.view.MotionEvent.ACTION_DOWN -> {
-                        logTouchActive = true
                         view.parent?.requestDisallowInterceptTouchEvent(true)
                     }
                     android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                        view.postDelayed({
-                            val logView = view as ScrollView
-                            val childHeight = logView.getChildAt(0)?.height ?: 0
-                            val distanceFromBottom = childHeight - (logView.scrollY + logView.height)
-                            logAutoScroll = distanceFromBottom <= dp(24)
-                            logTouchActive = false
-                            logView.parent?.requestDisallowInterceptTouchEvent(false)
-                        }, 180L)
+                        view.parent?.requestDisallowInterceptTouchEvent(false)
                     }
                 }
                 false
@@ -1234,13 +1229,42 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun isLogAtBottom(): Boolean {
+        if (!::logScrollView.isInitialized) return true
+        val childHeight = logScrollView.getChildAt(0)?.height ?: return true
+        val distanceFromBottom = childHeight - (logScrollView.scrollY + logScrollView.height)
+        return distanceFromBottom <= dp(24)
+    }
+
+    private fun scrollLogsToBottom() {
+        if (!::logScrollView.isInitialized) return
+        val childHeight = logScrollView.getChildAt(0)?.height ?: return
+        val target = (childHeight - logScrollView.height).coerceAtLeast(0)
+        if (logScrollView.scrollY != target) {
+            logScrollView.scrollTo(0, target)
+        }
+    }
+
+    private fun followLogsToBottom() {
+        if (!::logScrollView.isInitialized) return
+        logScrollView.post {
+            if (!logAutoScroll) return@post
+            scrollLogsToBottom()
+            logScrollView.postOnAnimation {
+                if (logAutoScroll) scrollLogsToBottom()
+            }
+        }
+    }
+
     private fun refreshLogBox() {
         if (!::tvLogBox.isInitialized) return
         val text = if (MhVpnService.logLines.isEmpty()) "آماده شروع اتصال..."
         else MhVpnService.logLines.joinToString("\n")
+        val followTail = logsExpanded && (logAutoScroll || isLogAtBottom())
         tvLogBox.text = text
-        if (::logScrollView.isInitialized && logsExpanded && logAutoScroll) {
-            logScrollView.post { logScrollView.fullScroll(View.FOCUS_DOWN) }
+        if (::logScrollView.isInitialized && followTail) {
+            logAutoScroll = true
+            followLogsToBottom()
         }
     }
 

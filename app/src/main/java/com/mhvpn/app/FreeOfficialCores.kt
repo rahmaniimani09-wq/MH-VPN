@@ -191,6 +191,7 @@ object FreeOfficialCores {
         }
 
         // هر اتصال، فیدها را تازه می‌خواند؛ سرورهای ذخیره‌شده فقط آخرین راه برگشت‌اند.
+        AutoConfigHarvester.clearDeadList(context)
         val candidates = AutoConfigHarvester.harvestAndRankServers(
             context = context,
             preferredCountry = regionKey,
@@ -589,6 +590,7 @@ object FreeOfficialCores {
         if (isAborted) return -1
 
         // هر اتصال ابتدا فیدهای عمومی را دوباره دریافت و پینگ می‌کند؛ pool قدیمی جلوتر از آن نیست.
+        AutoConfigHarvester.clearDeadList(context)
         val candidates = AutoConfigHarvester.harvestAndRankServers(
             context = context,
             preferredCountry = regionKey,
@@ -700,9 +702,13 @@ object FreeOfficialCores {
             }
 
             // دروازهٔ سریع: سرور مرده زود کنار می‌رود و معطل تست کامل نمی‌شود.
-            if (SingBoxEngine.tlsHandshakeThroughSocks(socksPort, "www.gstatic.com", 3500) < 0) {
-                onLog("⚠ آزمون TLS روی Xray به www.gstatic.com شکست خورد؛ آزمون همین سرور با sing-box.")
+            val gstaticTls = SingBoxEngine.tlsHandshakeThroughSocks(socksPort, "www.gstatic.com", 3500)
+            val tlsReady = gstaticTls >= 0L ||
+                SingBoxEngine.tlsHandshakeThroughSocks(socksPort, "www.cloudflare.com", 3000) >= 0L
+            if (!tlsReady) {
+                onLog("⚠ آزمون TLS روی Xray به gstatic/cloudflare شکست خورد؛ آزمون همین سرور با sing-box.")
                 stopAll()
+                if (candidate.pingMs <= 0L) return -1
                 return trySingleSingBoxCandidate(
                     context, candidate, prefs, poolPrefKey, strictSpeed = strictSpeed, onLog = onLog, adBlock = adBlock
                 )
@@ -744,6 +750,7 @@ object FreeOfficialCores {
         }
 
         stopAll()
+        if (candidate.pingMs <= 0L) return -1
         return trySingleSingBoxCandidate(
             context, candidate, prefs, poolPrefKey, strictSpeed = strictSpeed, onLog = onLog, adBlock = adBlock
         )
@@ -751,22 +758,30 @@ object FreeOfficialCores {
 
     private fun verifyRealBypassFast(httpPort: Int, timeoutMs: Long): Long {
         if (httpPort <= 0 || isAborted) return -1L
-        return try {
-            val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", httpPort))
-            val client = OkHttpClient.Builder()
-                .proxy(proxy)
-                .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-                .callTimeout(timeoutMs + 400L, TimeUnit.MILLISECONDS)
-                .followRedirects(false)
-                .build()
-            val start = System.currentTimeMillis()
-            client.newCall(Request.Builder().url("https://www.youtube.com/generate_204").head().build()).execute().use { resp ->
-                if (resp.code in 200..399) (System.currentTimeMillis() - start).coerceAtLeast(1L) else -1L
-            }
-        } catch (_: Throwable) {
-            -1L
+        val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", httpPort))
+        val client = OkHttpClient.Builder()
+            .proxy(proxy)
+            .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .callTimeout(timeoutMs + 400L, TimeUnit.MILLISECONDS)
+            .followRedirects(false)
+            .build()
+        val urls = listOf(
+            "https://cp.cloudflare.com/generate_204",
+            "https://connectivitycheck.gstatic.com/generate_204"
+        )
+        for (url in urls) {
+            if (isAborted) return -1L
+            try {
+                val start = System.currentTimeMillis()
+                client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                    if (resp.code in 200..399) {
+                        return (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                    }
+                }
+            } catch (_: Throwable) { }
         }
+        return -1L
     }
 
     fun measureHttpProxyPing(httpPort: Int, timeoutMs: Long = 2600L): Long {

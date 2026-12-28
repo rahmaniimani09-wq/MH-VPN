@@ -38,7 +38,7 @@ object NewsCenter {
     fun fetch(onComplete: (Result<List<Item>>) -> Unit) {
         val request = Request.Builder()
             .url("$FEED_URL?mh_vpn_refresh=${System.currentTimeMillis()}")
-            .header("User-Agent", "Mozilla/5.0 (Android) MH-VPN-News/2.1.8.1")
+            .header("User-Agent", "Mozilla/5.0 (Android) MH-VPN-News/2.1.8.2")
             .header("Accept", "text/html")
             .header("Cache-Control", "no-cache, no-store")
             .header("Pragma", "no-cache")
