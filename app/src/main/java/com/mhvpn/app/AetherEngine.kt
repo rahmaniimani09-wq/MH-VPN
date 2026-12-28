@@ -6,6 +6,7 @@ import android.util.Log
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 object AetherEngine {
 
@@ -32,6 +33,10 @@ object AetherEngine {
         val bin = binaryFile(context)
         if (!bin.exists()) {
             onLog("✕ هسته Aether (libaether.so) در این بیلد یافت نشد.")
+            return -1
+        }
+        if (!bin.canExecute()) {
+            onLog("✕ فایل هسته Aether قابلیت اجرا ندارد (${bin.absolutePath}).")
             return -1
         }
 
@@ -99,6 +104,7 @@ object AetherEngine {
         return try {
             stopping = false
             val serving = AtomicBoolean(false)
+            val lastDiagnostic = AtomicReference<String?>(null)
             val pb = ProcessBuilder(args)
                 .directory(workDir)
                 .redirectErrorStream(true)
@@ -124,11 +130,14 @@ object AetherEngine {
                             if (line.contains(SERVING_MARKER, ignoreCase = true)) {
                                 serving.set(true)
                             }
-                            if (line.contains("Error:", ignoreCase = true) ||
+                            if (line.contains("error", ignoreCase = true) ||
+                                line.contains("failed", ignoreCase = true) ||
                                 line.contains("connected", ignoreCase = true) ||
                                 line.contains("endpoint", ignoreCase = true)
                             ) {
-                                onLog("⚡ ${line.take(120)}")
+                                val detail = line.take(160)
+                                lastDiagnostic.set(detail)
+                                onLog("⚡ $detail")
                             }
                         }
                     }
@@ -140,9 +149,16 @@ object AetherEngine {
                 if (serving.get()) return true
                 try { Thread.sleep(200) } catch (_: InterruptedException) { return false }
             }
-            serving.get()
+            val ready = serving.get()
+            if (!ready && !FreeOfficialCores.isAborted) {
+                val exitCode = runCatching { process.exitValue() }.getOrNull()
+                val detail = lastDiagnostic.get()?.let { " • $it" }.orEmpty()
+                onLog(if (exitCode != null) "✕ هسته Aether پیش از آماده‌شدن SOCKS خارج شد (کد $exitCode)$detail"
+                    else "✕ SOCKS در مهلت ${timeoutMs / 1000} ثانیه‌ای Aether آماده نشد$detail")
+            }
+            ready
         } catch (e: Exception) {
-            onLog("✕ خطا در اجرای Aether: ${e.message}")
+            onLog("✕ خطا در اجرای Aether: ${e.message ?: e.javaClass.simpleName}")
             false
         }
     }

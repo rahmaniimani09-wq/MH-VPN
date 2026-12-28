@@ -12,6 +12,7 @@ import java.net.URL
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -38,12 +39,15 @@ object SingBoxEngine {
         context: Context,
         configJson: String,
         socksPort: Int = DEFAULT_SOCKS_PORT,
-        sensitiveConfig: Boolean = false
+        sensitiveConfig: Boolean = false,
+        onLog: (String) -> Unit = {}
     ): Boolean {
         stop()
         val bin = binaryFile(context)
-        if (!bin.exists()) {
-            Log.e(TAG, "libsingbox.so not found at ${bin.absolutePath}")
+        if (!bin.exists() || !bin.canExecute()) {
+            val reason = if (!bin.exists()) "فایل libsingbox.so در این دستگاه موجود نیست." else "فایل libsingbox.so قابلیت اجرا ندارد."
+            Log.e(TAG, "$reason (${bin.absolutePath})")
+            onLog("✕ $reason")
             return false
         }
 
@@ -64,20 +68,41 @@ object SingBoxEngine {
             val p = pb.start()
             proc = p
 
+            val loggedErrors = AtomicInteger(0)
             Thread({
                 runCatching {
                     p.inputStream.bufferedReader().useLines { lines ->
                         lines.forEach { line ->
-                            if (!sensitiveConfig && line.isNotBlank()) Log.d(TAG, line.take(250))
+                            if (line.isBlank()) return@forEach
+                            if (!sensitiveConfig) Log.d(TAG, safeCoreLog(line).take(250))
+                            val isError = line.contains("error", ignoreCase = true) ||
+                                line.contains("fatal", ignoreCase = true) ||
+                                line.contains("panic", ignoreCase = true)
+                            if (isError && loggedErrors.incrementAndGet() <= 12) {
+                                onLog("⚠ sing-box: ${safeCoreLog(line)}")
+                            }
                         }
                     }
                 }
             }, "mh-singbox-log").apply { isDaemon = true }.start()
 
-            p.outputStream.use { if (sensitiveConfig) it.write(configJson.toByteArray(Charsets.UTF_8)) }
-            awaitPortOpen(socksPort, 4000L).also { if (!it) stop() }
+            if (sensitiveConfig) {
+                p.outputStream.use { it.write(configJson.toByteArray(Charsets.UTF_8)) }
+            } else {
+                p.outputStream.close()
+            }
+            val ready = awaitPortOpen(socksPort, 4000L)
+            if (!ready) {
+                val exitCode = runCatching { p.exitValue() }.getOrNull()
+                onLog(if (exitCode != null) "✕ sing-box پیش از باز شدن SOCKS خارج شد (کد $exitCode)."
+                    else "✕ sing-box روی پورت SOCKS $socksPort طی ۴ ثانیه آماده نشد.")
+                stop()
+            }
+            ready
         } catch (e: Exception) {
-            Log.e(TAG, if (sensitiveConfig) "Failed to start private sing-box profile" else "Failed to start sing-box: ${e.message}")
+            val reason = e.message?.take(180) ?: e.javaClass.simpleName
+            Log.e(TAG, "Failed to start sing-box: $reason")
+            onLog("✕ اجرای sing-box ناموفق بود: $reason")
             stop()
             false
         }
@@ -117,7 +142,8 @@ object SingBoxEngine {
     data class RealProbeResult(
         val ok: Boolean,
         val realPingMs: Long,
-        val speedKbps: Long
+        val speedKbps: Long,
+        val failureReason: String? = null
     )
 
     private val trustAll = object : X509TrustManager {
@@ -133,7 +159,7 @@ object SingBoxEngine {
     }
 
     /**
-     * هندشیک واقعی TLS از داخل پورت SOCKS5 روی سایت فیلترشده
+     * A real TLS handshake through SOCKS5; the caller can try an independent target on failure.
      */
     fun tlsHandshakeThroughSocks(port: Int, host: String, timeoutMs: Int = 5000): Long {
         val t0 = SystemClock.elapsedRealtime()
@@ -171,15 +197,24 @@ object SingBoxEngine {
         }
     }
 
-    /**
-     * تست دو مرحله‌ای واقعی: هندشیک روی یوتیوب + اینستاگرام + تست سرعت دانلود ۲۵۶ کیلوبایت
-     */
+    /** Tests a neutral TLS destination (with fallback) and downloads 256 KiB through SOCKS5. */
     fun measureRealSpeedThroughSocks(port: Int): RealProbeResult {
-        val p1 = tlsHandshakeThroughSocks(port, "www.youtube.com", 4500)
-        if (p1 < 0) return RealProbeResult(false, -1L, 0L)
-        val p2 = tlsHandshakeThroughSocks(port, "www.instagram.com", 4500)
-        if (p2 < 0) return RealProbeResult(false, -1L, 0L)
-        val avgPing = (p1 + p2) / 2L
+        // One successful independent destination is enough; social-media sites may be blocked.
+        val targets = listOf("www.gstatic.com", "www.cloudflare.com")
+        var successfulHost: String? = null
+        var successfulPing = -1L
+        for (host in targets) {
+            val ping = tlsHandshakeThroughSocks(port, host, 2800)
+            if (ping > 0L) {
+                successfulHost = host
+                successfulPing = ping
+                break
+            }
+        }
+        if (successfulHost == null) {
+            return RealProbeResult(false, -1L, 0L, "TLS probe failed for ${targets.joinToString(", ")}")
+        }
+        val avgPing = successfulPing
 
         // تست دانلود واقعی ۲۵۶ کیلوبایت برای تشخیص سرورهای شلوغِ بی‌سرعت
         var speedKbps = 0L
@@ -207,5 +242,12 @@ object SingBoxEngine {
             }
         }
         return RealProbeResult(true, avgPing, speedKbps)
+    }
+
+    private fun safeCoreLog(line: String): String {
+        val redacted = line.take(220).replace(
+            Regex("""(?i)(["']?(?:private[_ -]?key|pre_shared_key|password|uuid|token|secret)["']?\s*[:=]\s*["']?)[^,\s}"']+""")
+        ) { match -> "${match.groupValues[1]}<redacted>" }
+        return redacted
     }
 }

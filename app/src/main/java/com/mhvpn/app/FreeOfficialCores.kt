@@ -13,6 +13,8 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 object FreeOfficialCores {
 
@@ -252,9 +254,13 @@ object FreeOfficialCores {
         stopAll()
 
         val socksPort = findFreeLocalPort()
-        val cfgJson = SingBoxConfigBuilder.buildConfig(candidate.rawUri, socksPort, adBlock) ?: return -1
+        val cfgJson = SingBoxConfigBuilder.buildConfig(candidate.rawUri, socksPort, adBlock)
+        if (cfgJson == null) {
+            onLog("⚠ پیوند سرور ${candidate.country} به کانفیگ sing-box تبدیل نشد؛ نامزد رد شد.")
+            return -1
+        }
 
-        if (!SingBoxEngine.start(context, cfgJson, socksPort)) {
+        if (!SingBoxEngine.start(context, cfgJson, socksPort, onLog = onLog)) {
             SingBoxEngine.stop()
             return -1
         }
@@ -271,6 +277,7 @@ object FreeOfficialCores {
             }
 
             val probe = SingBoxEngine.measureRealSpeedThroughSocks(socksPort)
+            if (!probe.ok) onLog("⚠ آزمون خروجی sing-box ناموفق بود: ${probe.failureReason ?: "TLS مقصدها پاسخ ندادند"}.")
             if (probe.ok && !isAborted) {
                 if (strictSpeed && probe.speedKbps in 1..45 && probe.realPingMs > 2000L) {
                     onLog("⏭ سرور کند بود (${probe.realPingMs}ms • ${probe.speedKbps} KB/s)؛ بررسی سرور سریع‌تر...")
@@ -287,7 +294,9 @@ object FreeOfficialCores {
                 onLog("✓ حالت توربو متصل شد: ${candidate.country} (${probe.realPingMs}ms$speedText)")
                 return socksPort
             }
-        } catch (_: Throwable) { }
+        } catch (t: Throwable) {
+            onLog("⚠ خطای سنجش سرور sing-box: ${rootCauseText(t)}")
+        }
 
         stopAll()
         return -1
@@ -318,9 +327,12 @@ object FreeOfficialCores {
             localSocksPort = socksPort,
             adblock = adBlock,
             maxServers = 5
-        ) ?: return -1
+        ) ?: run {
+            onLog("⚠ ساخت کانفیگ بالانسر sing-box ناموفق بود.")
+            return -1
+        }
 
-        if (!SingBoxEngine.start(context, cfgJson, socksPort)) {
+        if (!SingBoxEngine.start(context, cfgJson, socksPort, onLog = onLog)) {
             SingBoxEngine.stop()
             return -1
         }
@@ -336,6 +348,7 @@ object FreeOfficialCores {
                 return -1
             }
             val probe = SingBoxEngine.measureRealSpeedThroughSocks(socksPort)
+            if (!probe.ok) onLog("⚠ آزمون خروجی sing-box ناموفق بود: ${probe.failureReason ?: "TLS مقصدها پاسخ ندادند"}.")
             if (probe.ok && !isAborted) {
                 synchronized(coreLock) {
                     lastMeasuredPingMs = probe.realPingMs.coerceAtLeast(1L)
@@ -346,7 +359,8 @@ object FreeOfficialCores {
                 onLog("✓ بالانسر متصل شد (${probe.realPingMs}ms$speedText)")
                 return socksPort
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            onLog("⚠ خطای سنجش بالانسر sing-box: ${rootCauseText(t)}")
         }
 
         stopAll()
@@ -404,7 +418,11 @@ object FreeOfficialCores {
         val nativeDir = context.applicationInfo.nativeLibraryDir
         val dnsttBin = File(nativeDir, "libdnstt.so")
         if (!dnsttBin.exists()) {
-            onLog("✕ هسته حالت اضطراری در این نسخه یافت نشد.")
+            onLog("✕ هسته حالت اضطراری در این نسخه یافت نشد (${dnsttBin.absolutePath}).")
+            return -1
+        }
+        if (!dnsttBin.canExecute()) {
+            onLog("✕ فایل هسته DNSTT قابلیت اجرا ندارد (${dnsttBin.absolutePath}).")
             return -1
         }
 
@@ -430,7 +448,7 @@ object FreeOfficialCores {
                     cmd.add("-doh"); cmd.add(resolver)
                 }
                 resolver.startsWith("tls://", ignoreCase = true) -> {
-                    cmd.add("-dot"); cmd.add(resolver.removePrefix("tls://"))
+                    cmd.add("-dot"); cmd.add(resolver.substringAfter("://"))
                 }
                 else -> {
                     val hostPort = if (resolver.contains(":")) resolver else "$resolver:53"
@@ -446,6 +464,25 @@ object FreeOfficialCores {
                 val proc = ProcessBuilder(cmd)
                     .redirectErrorStream(true)
                     .start()
+                val lastDiagnostic = AtomicReference<String?>(null)
+                val loggedErrors = AtomicInteger(0)
+                Thread({
+                    runCatching {
+                        proc.inputStream.bufferedReader().useLines { lines ->
+                            lines.forEach { line ->
+                                if (line.isBlank()) return@forEach
+                                if (line.contains("error", ignoreCase = true) ||
+                                    line.contains("failed", ignoreCase = true) ||
+                                    line.contains("refused", ignoreCase = true)
+                                ) {
+                                    val detail = line.take(180)
+                                    lastDiagnostic.set(detail)
+                                    if (loggedErrors.incrementAndGet() <= 5) onLog("⚠ DNSTT: $detail")
+                                }
+                            }
+                        }
+                    }
+                }, "mh-dnstt-log").apply { isDaemon = true }.start()
 
                 var portReady = false
                 for (i in 0 until 20) {
@@ -472,10 +509,16 @@ object FreeOfficialCores {
                     onLog("✓ حالت اضطراری برقرار شد (پورت محلی: $socksPort)")
                     return socksPort
                 } else {
+                    if (!isAborted) {
+                        val exitCode = runCatching { proc.exitValue() }.getOrNull()
+                        val exitText = exitCode?.let { " (کد خروج $it)" }.orEmpty()
+                        val detail = lastDiagnostic.get()?.let { " • $it" }.orEmpty()
+                        onLog("✕ DNSTT روی Resolver $resolver طی ۳ ثانیه پورت SOCKS را آماده نکرد$exitText$detail")
+                    }
                     try { proc.destroyForcibly() } catch (_: Throwable) { }
                 }
             } catch (e: Throwable) {
-                onLog("خطا در اجرای حالت اضطراری روی $resolver: ${e.message}")
+                onLog("✕ خطا در اجرای DNSTT روی $resolver: ${rootCauseText(e)}")
             }
         }
 
@@ -633,9 +676,12 @@ object FreeOfficialCores {
             fragmentMode = fragmentMode,
             httpPort = httpPort,
             adBlock = adBlock
-        ) ?: return trySingleSingBoxCandidate(
-            context, candidate, prefs, poolPrefKey, strictSpeed = strictSpeed, onLog = onLog, adBlock = adBlock
-        )
+        ) ?: run {
+            onLog("⚠ ساخت کانفیگ Xray برای ${candidate.country} ناموفق بود؛ تلاش با sing-box.")
+            return trySingleSingBoxCandidate(
+                context, candidate, prefs, poolPrefKey, strictSpeed = strictSpeed, onLog = onLog, adBlock = adBlock
+            )
+        }
 
         val controller = startXrayController(json, vpnService, onLog) ?: return trySingleSingBoxCandidate(
             context, candidate, prefs, poolPrefKey, strictSpeed = strictSpeed, onLog = onLog, adBlock = adBlock
@@ -655,6 +701,7 @@ object FreeOfficialCores {
 
             // دروازهٔ سریع: سرور مرده زود کنار می‌رود و معطل تست کامل نمی‌شود.
             if (SingBoxEngine.tlsHandshakeThroughSocks(socksPort, "www.gstatic.com", 3500) < 0) {
+                onLog("⚠ آزمون TLS روی Xray به www.gstatic.com شکست خورد؛ آزمون همین سرور با sing-box.")
                 stopAll()
                 return trySingleSingBoxCandidate(
                     context, candidate, prefs, poolPrefKey, strictSpeed = strictSpeed, onLog = onLog, adBlock = adBlock
@@ -662,6 +709,9 @@ object FreeOfficialCores {
             }
             // تست واقعی سرعت و پینگ از داخل SOCKS5
             val realProbe = SingBoxEngine.measureRealSpeedThroughSocks(socksPort)
+            if (!realProbe.ok) {
+                onLog("⚠ پاسخ TLS واقعی از مسیر Xray دریافت نشد: ${realProbe.failureReason ?: "مقصد پاسخ نداد"}.")
+            }
             if (realProbe.ok && !isAborted) {
                 if (strictSpeed && realProbe.speedKbps in 1..45 && realProbe.realPingMs > 2000L) {
                     onLog("⏭ سرور کند بود (${realProbe.realPingMs}ms • ${realProbe.speedKbps} KB/s)؛ جستجوی سرور سریع‌تر...")
@@ -689,7 +739,9 @@ object FreeOfficialCores {
                 onLog("✓ متصل و تایید شد: ${candidate.country} (${fallbackPing}ms)")
                 return socksPort
             }
-        } catch (_: Throwable) { }
+        } catch (t: Throwable) {
+            onLog("⚠ خطای آزمون Xray برای ${candidate.country}: ${rootCauseText(t)}")
+        }
 
         stopAll()
         return trySingleSingBoxCandidate(
@@ -795,6 +847,13 @@ object FreeOfficialCores {
             lastMeasuredPingMs = 0L
         }
     }
+
+    private fun rootCauseText(t: Throwable): String = generateSequence(t) { it.cause }
+        .mapNotNull { it.message?.takeIf(String::isNotBlank) }
+        .distinct()
+        .take(3)
+        .joinToString(" ← ")
+        .ifBlank { t.javaClass.simpleName }
 
     private fun ensureXrayEnv(context: Context, onLog: (String) -> Unit) {
         if (envInitialized) return

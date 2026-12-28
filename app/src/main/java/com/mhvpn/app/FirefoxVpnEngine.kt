@@ -15,6 +15,8 @@ import java.net.Proxy
 import java.net.Socket
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 object FirefoxVpnEngine {
 
@@ -300,7 +302,8 @@ CAezNIm8BZ/3Hobui3A=
     fun ensureDaemonRunning(
         context: Context,
         socksPort: Int = DEFAULT_SOCKS_PORT,
-        upstreamSocksPort: Int = -1
+        upstreamSocksPort: Int = -1,
+        onLog: (String) -> Unit = {}
     ): Boolean {
         val dir = workDir(context)
         if (isAlive && cachedToken.isNotBlank() && activeDaemonUpstreamPort == upstreamSocksPort) {
@@ -312,6 +315,11 @@ CAezNIm8BZ/3Hobui3A=
         val bin = binaryFile(context)
         if (!bin.exists()) {
             Log.e(TAG, "libarmanvpn.so not found")
+            onLog("✕ هسته Firefox VPN در این نسخه یافت نشد (${bin.absolutePath}).")
+            return false
+        }
+        if (!bin.canExecute()) {
+            onLog("✕ فایل هسته Firefox VPN قابلیت اجرا ندارد (${bin.absolutePath}).")
             return false
         }
 
@@ -336,12 +344,23 @@ CAezNIm8BZ/3Hobui3A=
             }
             val process = pb.start()
             proc = process
+            val lastDiagnostic = AtomicReference<String?>(null)
+            val loggedErrors = AtomicInteger(0)
 
             Thread({
                 runCatching {
                     process.inputStream.bufferedReader().useLines { lines ->
                         lines.forEach { line ->
-                            if (line.isNotBlank()) Log.d(TAG, line.take(240))
+                            if (line.isBlank()) return@forEach
+                            Log.d(TAG, line.take(240))
+                            if (line.contains("error", ignoreCase = true) ||
+                                line.contains("failed", ignoreCase = true) ||
+                                line.contains("fatal", ignoreCase = true)
+                            ) {
+                                val detail = line.take(180)
+                                lastDiagnostic.set(detail)
+                                if (loggedErrors.incrementAndGet() <= 5) onLog("⚠ هسته Firefox VPN: $detail")
+                            }
                         }
                     }
                 }
@@ -362,9 +381,15 @@ CAezNIm8BZ/3Hobui3A=
                 }
                 try { Thread.sleep(150) } catch (_: InterruptedException) { return false }
             }
+            val exitCode = runCatching { proc?.exitValue() }.getOrNull()
+            val detail = lastDiagnostic.get()?.let { " • $it" }.orEmpty()
+            if (exitCode != null) onLog("✕ هسته Firefox VPN هنگام راه‌اندازی خارج شد (کد $exitCode)$detail")
+            else if (!stopping) onLog("✕ API محلی Firefox VPN در ۱۲ ثانیه آماده نشد$detail")
             false
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to start arman-vpn-core: ${e.message}")
+            val reason = e.message ?: e.javaClass.simpleName
+            Log.e(TAG, "Failed to start arman-vpn-core: $reason")
+            onLog("✕ خطا در اجرای هسته Firefox VPN: $reason")
             stopCore()
             false
         }
@@ -514,7 +539,7 @@ CAezNIm8BZ/3Hobui3A=
         upstreamPort: Int,
         onLog: (String) -> Unit
     ): Boolean {
-        if (!ensureDaemonRunning(context, socksPort = socksPort, upstreamSocksPort = upstreamPort)) {
+        if (!ensureDaemonRunning(context, socksPort = socksPort, upstreamSocksPort = upstreamPort, onLog = onLog)) {
             onLog("✕ هسته Firefox VPN اجرا نشد.")
             return false
         }

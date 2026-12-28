@@ -172,7 +172,8 @@ class MhVpnService : VpnService() {
         notifyUi()
 
         appendLog("▶ شروع اتصال با: $activeEngineLabel")
-        appendLog("دستگاه/شبکه: Android ${Build.VERSION.RELEASE} • شبکه ${NetworkSmartAnalyzer.networkKey(this)} • کشور $preferredCountry")
+        appendLog("نسخه ${BuildConfig.VERSION_NAME} • Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) • معماری ${Build.SUPPORTED_ABIS.firstOrNull() ?: "نامشخص"}")
+        appendLog("شبکه ${NetworkSmartAnalyzer.networkKey(this)} • کشور $preferredCountry")
         appendLog("تنظیمات: Xray=$xrayFrag • Lantern=$lanternFrag • بالانسر=${NetworkSmartAnalyzer.isBalancerEnabled(this)} • AdBlock=${AdBlock.isEnabled(this)}")
 
         val wireGuard = if (engineMode == WireGuardProfile.MODE || engineMode == PublicWireGuardEngine.MODE)
@@ -266,6 +267,7 @@ class MhVpnService : VpnService() {
         }
 
         if (socksPort <= 0 || FreeOfficialCores.isAborted) {
+            appendLog("✕ موتور $activeEngineLabel پیش از ساخت تونل SOCKS آماده نشد؛ مرحله‌های ناموفق بالاتر در گزارش آمده‌اند.")
             appendLog("✕ اتصال برقرار نشد یا لغو شد.")
             disconnectInternal(stopSelfAfter = true)
             return
@@ -346,7 +348,7 @@ class MhVpnService : VpnService() {
         startForeground(NOTIF_ID, buildNotification("متصل به $activeServerLabel"))
         registerUnderlyingNetworkWatcher()
         startStatsMonitor()
-        appendLog("🟢 تونل فعال شد ($activeEngineLabel • MTU $TUN_MTU • $activeServerLabel)")
+        appendLog("🟢 تونل فعال شد ($activeEngineLabel • MTU $tunnelMtu • $activeServerLabel)")
         Thread({
             TunnelProbe.fetchExitInfo(socksPort)?.let {
                 exitInfo = it
@@ -366,7 +368,7 @@ class MhVpnService : VpnService() {
         val probePorts = findProbePorts(attempts.size)
         val fastestIndex = if (probePorts.size == attempts.size && attempts.size > 1) {
             WarpWireGuardEngine.buildProbeConfig(this, probePorts, attempts)?.let { config ->
-                chooseFastestWireGuardEndpoint(config, probePorts, labels, "WARP")
+                chooseFastestWireGuardEndpoint(config, probePorts, labels, "WARP", ::appendLog)
             }
         } else null
         val order = (listOfNotNull(fastestIndex) + attempts.indices).distinct()
@@ -388,7 +390,7 @@ class MhVpnService : VpnService() {
                 }
                 appendLog(if (endpointOverride != null) "🔎 اتصال WARP روی IP برتر $endpoint • UDP/$port..."
                     else "🌐 آزمون endpoint اصلی WARP • UDP/$port...")
-                if (SingBoxEngine.start(this, config, socksPort, sensitiveConfig = true)) {
+                if (SingBoxEngine.start(this, config, socksPort, sensitiveConfig = true, onLog = ::appendLog)) {
                     val warpStatus = TunnelProbe.fetchCloudflareWarpStatus(socksPort, timeoutMs = 4000)
                     if (warpStatus in setOf("on", "plus") && !FreeOfficialCores.isAborted) {
                         activeWarpEndpoint = "$endpoint:$port"
@@ -417,7 +419,7 @@ class MhVpnService : VpnService() {
         val probePorts = findProbePorts(resolvedIps.size)
         val fastestIndex = if (resolvedIps.size > 1 && probePorts.size == resolvedIps.size) {
             profile.buildProbeConfig(probePorts, resolvedIps)?.let { config ->
-                chooseFastestWireGuardEndpoint(config, probePorts, resolvedIps, "WireGuard")
+                chooseFastestWireGuardEndpoint(config, probePorts, resolvedIps, "WireGuard", ::appendLog)
             }
         } else null
         val orderedCandidates = (listOfNotNull(fastestIndex?.let { resolvedIps[it] }) + candidates).distinct()
@@ -427,7 +429,7 @@ class MhVpnService : VpnService() {
             val override = endpointHost.takeIf { it != profile.endpoint }
             val config = profile.buildConfig(socksPort, override)
             appendLog("🔌 آزمون تونل WireGuard روی ${profile.formatEndpoint(endpointHost)}...")
-            if (SingBoxEngine.start(this, config, socksPort, sensitiveConfig = true)) {
+            if (SingBoxEngine.start(this, config, socksPort, sensitiveConfig = true, onLog = ::appendLog)) {
                 val ping = TunnelProbe.measureVerifiedRtt(socksPort, samples = 1, timeoutMs = 1800L)
                 if (ping > 0 && !FreeOfficialCores.isAborted) {
                     WireGuardEndpointResolver.remember(this, profile.endpoint, profile.endpointPort, networkKey, endpointHost)
@@ -454,10 +456,11 @@ class MhVpnService : VpnService() {
         config: String,
         socksPorts: List<Int>,
         endpointLabels: List<String>,
-        engineLabel: String
+        engineLabel: String,
+        onLog: (String) -> Unit
     ): Int? {
         if (socksPorts.size < 2 || socksPorts.size != endpointLabels.size) return null
-        if (!SingBoxEngine.start(this, config, socksPorts.first(), sensitiveConfig = true)) return null
+        if (!SingBoxEngine.start(this, config, socksPorts.first(), sensitiveConfig = true, onLog = onLog)) return null
 
         val executor = Executors.newFixedThreadPool(socksPorts.size)
         try {
@@ -479,6 +482,9 @@ class MhVpnService : VpnService() {
                         appendLog("• آزمون واقعی $engineLabel روی ${endpointLabels[index]}: ${result.second}ms")
                     }
             }
+            if (results.isEmpty() && !FreeOfficialCores.isAborted) {
+                onLog("⚠ هیچ پاسخ واقعی از endpointهای آزمایشی $engineLabel دریافت نشد؛ ترتیب پیش‌فرض آزمایش می‌شود.")
+            }
             return if (FreeOfficialCores.isAborted) null else results.minByOrNull { it.second }?.first
         } finally {
             executor.shutdownNow()
@@ -499,8 +505,12 @@ class MhVpnService : VpnService() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
             SplitTunnel.apply(builder, this, packageName)
 
-            val pfd = builder.establish() ?: return false
+            val pfd = builder.establish() ?: run {
+                appendLog("✕ Android نتوانست رابط VPN مخصوص Tor را بسازد؛ مجوز VPN، اتصال فعال دیگر یا محدودیت سیستم را بررسی کنید.")
+                return false
+            }
             tunInterface = pfd
+            appendLog("✓ رابط VPN مخصوص Tor ساخته شد؛ راه‌اندازی مبدل بسته‌ها روی SOCKS $socksPort...")
             val confFile = File(cacheDir, "tor-tproxy.conf")
             confFile.writeText(TorVpnEngine.buildTunConfig(socksPort, TorVpnEngine.nextEpoch(this)))
 
@@ -512,7 +522,7 @@ class MhVpnService : VpnService() {
                 return false
             }
 
-            val readyDeadline = SystemClock.elapsedRealtime() + 1500L
+            val readyDeadline = SystemClock.elapsedRealtime() + 5000L
             var readyChecks = 0
             while (SystemClock.elapsedRealtime() < readyDeadline && readyChecks < 2) {
                 try {
@@ -576,8 +586,12 @@ class MhVpnService : VpnService() {
 
             SplitTunnel.apply(builder, this, packageName)
 
-            val pfd = builder.establish() ?: return false
+            val pfd = builder.establish() ?: run {
+                appendLog("✕ Android نتوانست رابط VPN را برای $activeEngineLabel بسازد؛ مجوز VPN، اتصال فعال دیگر یا محدودیت سیستم را بررسی کنید.")
+                return false
+            }
             tunInterface = pfd
+            appendLog("✓ رابط VPN اندروید ساخته شد (MTU $mtu • DNS $customDns)؛ راه‌اندازی مبدل بسته‌ها روی SOCKS $socksPort...")
 
             val confFile = File(cacheDir, "tproxy.conf")
             val yaml = """
@@ -604,7 +618,7 @@ class MhVpnService : VpnService() {
                 stopTun2Socks()
                 false
             } else {
-                val readyDeadline = SystemClock.elapsedRealtime() + 1500L
+                val readyDeadline = SystemClock.elapsedRealtime() + 5000L
                 var running = false
                 while (SystemClock.elapsedRealtime() < readyDeadline) {
                     running = runCatching { TProxyService.TProxyIsRunning() }.getOrDefault(false)

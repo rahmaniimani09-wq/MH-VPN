@@ -80,7 +80,7 @@ import java.util.concurrent.atomic.AtomicReference
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        private const val APP_VERSION = "2.1.8"
+        private const val APP_VERSION = BuildConfig.VERSION_NAME
         private const val TELEGRAM_URL = "https://t.me/mhvpn_official"
         private const val GITHUB_LATEST_API = "https://api.github.com/repos/rahmaniimani09-wq/MH-VPN/releases/latest"
         private const val GITHUB_RELEASES_URL = "https://github.com/rahmaniimani09-wq/MH-VPN/releases"
@@ -114,6 +114,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvPingValue: TextView
     private lateinit var tvTimerValue: TextView
     private lateinit var tvLogBox: TextView
+    private lateinit var mainPageScroll: ScrollView
     private lateinit var logScrollView: ScrollView
     private lateinit var tvLogToggle: TextView
     private lateinit var btnConnectOuter: FrameLayout
@@ -467,7 +468,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildMainContent(): View {
         val yaldaTheme = false
-        val scroll = ScrollView(this).apply {
+        mainPageScroll = ScrollView(this).apply {
             layoutParams = DrawerLayout.LayoutParams(
                 DrawerLayout.LayoutParams.MATCH_PARENT,
                 DrawerLayout.LayoutParams.MATCH_PARENT
@@ -912,12 +913,19 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#94A3B8"))
             typeface = Typeface.DEFAULT_BOLD
             setOnClickListener {
+                val previousPageScroll = mainPageScroll.scrollY
                 logsExpanded = !logsExpanded
                 logScrollView.visibility = if (logsExpanded) View.VISIBLE else View.GONE
                 text = if (logsExpanded) "📋 گزارش زنده اتصال ▴" else "📋 گزارش زنده اتصال ▾"
                 if (logsExpanded) {
-                    logAutoScroll = true
-                    logScrollView.post { logScrollView.fullScroll(View.FOCUS_DOWN) }
+                    // Opening the nested log view must not move the outer VPN page or jump to the newest line.
+                    logAutoScroll = false
+                    mainPageScroll.post {
+                        mainPageScroll.scrollTo(0, previousPageScroll)
+                        mainPageScroll.postOnAnimation {
+                            mainPageScroll.scrollTo(0, previousPageScroll)
+                        }
+                    }
                 }
             }
         }
@@ -962,10 +970,32 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(185)
             ).apply { topMargin = dp(8) }
+            var logTouchActive = false
             setOnScrollChangeListener { view, _, scrollY, _, _ ->
-                val childHeight = (view as ScrollView).getChildAt(0)?.height ?: 0
-                val distanceFromBottom = childHeight - (scrollY + view.height)
-                logAutoScroll = distanceFromBottom <= dp(24)
+                if (logTouchActive) {
+                    val childHeight = (view as ScrollView).getChildAt(0)?.height ?: 0
+                    val distanceFromBottom = childHeight - (scrollY + view.height)
+                    logAutoScroll = distanceFromBottom <= dp(24)
+                }
+            }
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        logTouchActive = true
+                        view.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                        view.postDelayed({
+                            val logView = view as ScrollView
+                            val childHeight = logView.getChildAt(0)?.height ?: 0
+                            val distanceFromBottom = childHeight - (logView.scrollY + logView.height)
+                            logAutoScroll = distanceFromBottom <= dp(24)
+                            logTouchActive = false
+                            logView.parent?.requestDisallowInterceptTouchEvent(false)
+                        }, 180L)
+                    }
+                }
+                false
             }
         }
         tvLogBox = TextView(this).apply {
@@ -979,8 +1009,8 @@ class MainActivity : AppCompatActivity() {
         logCard.addView(logScrollView)
         container.addView(logCard)
 
-        scroll.addView(container)
-        return scroll
+        mainPageScroll.addView(container)
+        return mainPageScroll
     }
 
     private fun createStatCell(label: String, initialValue: String, colorHex: String): Pair<LinearLayout, TextView> {
