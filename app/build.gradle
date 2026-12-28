@@ -20,6 +20,10 @@ android {
                 storePassword releaseSigningPassword
                 keyAlias 'mhvpn-release'
                 keyPassword releaseSigningPassword
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+                enableV4Signing false
             }
         }
     }
@@ -35,8 +39,8 @@ android {
         applicationId "com.mhvpn.app"
         minSdk 29
         targetSdk 34
-        versionCode 2110
-        versionName "2.1.8.2"
+        versionCode 2111
+        versionName "2.1.8.3"
 
     }
 
