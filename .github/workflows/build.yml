@@ -346,7 +346,9 @@ jobs:
         run: |
           set -euo pipefail
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print | sort -V | tail -n 1)"
+          ZIPALIGN="$(find "$ANDROID_HOME/build-tools" -type f -name zipalign -print | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
+          test -x "$ZIPALIGN"
           KEYSTORE="$RUNNER_TEMP/mh-vpn-release.p12"
           test -s "$KEYSTORE"
           for APK in \
@@ -354,13 +356,16 @@ jobs:
             app/build/outputs/apk/release/app-armeabi-v7a-release.apk \
             app/build/outputs/apk/release/app-universal-release.apk; do
             test -s "$APK"
+            aligned="${APK%.apk}-aligned.apk"
             signed="${APK%.apk}-resigned.apk"
+            "$ZIPALIGN" -f -p 4 "$APK" "$aligned"
             "$APKSIGNER" sign --ks "$KEYSTORE" --ks-type PKCS12 --ks-key-alias mhvpn-release \
               --ks-pass env:ANDROID_SIGNING_PASSWORD --key-pass env:ANDROID_SIGNING_PASSWORD \
+              --min-sdk-version 21 \
               --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
-              --in "$APK" --out "$signed"
+              --in "$aligned" --out "$signed"
             mv "$signed" "$APK"
-            rm -f "$APK.idsig"
+            rm -f "$aligned" "$APK.idsig"
           done
 
       - name: Verify split APK contents
@@ -449,7 +454,7 @@ jobs:
             app/build/outputs/apk/release/app-arm64-v8a-release.apk \
             app/build/outputs/apk/release/app-armeabi-v7a-release.apk \
             app/build/outputs/apk/release/app-universal-release.apk; do
-            OUT="$("$APKSIGNER" verify --verbose --print-certs "$APK")"
+            OUT="$("$APKSIGNER" verify --verbose --print-certs --min-sdk-version 21 "$APK")"
             echo "$OUT"
             echo "$OUT" | grep -Fq "Verified using v1 scheme (JAR signing): true"
             echo "$OUT" | grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true"
