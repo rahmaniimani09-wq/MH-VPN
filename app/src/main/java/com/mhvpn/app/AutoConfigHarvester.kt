@@ -541,7 +541,7 @@ object AutoConfigHarvester {
                 try {
                     val req = Request.Builder()
                         .url(url)
-                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) MH-VPN/2.1.8.3")
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) MH-VPN/2.1.8.4")
                         .build()
                     client.newCall(req).execute().use { resp ->
                         val body = resp.body?.string()?.trim().orEmpty()

@@ -1,4 +1,4 @@
-name: Build MH VPN v2.1.8.3
+name: Build MH VPN v2.1.8.4
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: Sign separate ARM32 and ARM64 fresh-install APKs and publish both in Release v2.1.8.3
+        description: Sign separate ARM32, ARM64 and Universal fresh-install APKs and publish them in Release v2.1.8.4
         required: true
         type: boolean
         default: false
@@ -339,6 +339,30 @@ jobs:
           ANDROID_SIGNING_PASSWORD: ${{ (github.event_name == 'push' || inputs.publish_release) && secrets.ANDROID_SIGNING_PASSWORD || '' }}
         run: gradle assembleRelease --stacktrace
 
+      - name: Re-sign release APKs with v1, v2 and v3 schemes
+        if: ${{ github.event_name == 'push' || inputs.publish_release }}
+        env:
+          ANDROID_SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          KEYSTORE="$RUNNER_TEMP/mh-vpn-release.p12"
+          test -s "$KEYSTORE"
+          for APK in \
+            app/build/outputs/apk/release/app-arm64-v8a-release.apk \
+            app/build/outputs/apk/release/app-armeabi-v7a-release.apk \
+            app/build/outputs/apk/release/app-universal-release.apk; do
+            test -s "$APK"
+            signed="${APK%.apk}-resigned.apk"
+            "$APKSIGNER" sign --ks "$KEYSTORE" --ks-type PKCS12 --ks-key-alias mhvpn-release \
+              --ks-pass env:ANDROID_SIGNING_PASSWORD --key-pass env:ANDROID_SIGNING_PASSWORD \
+              --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
+              --in "$APK" --out "$signed"
+            mv "$signed" "$APK"
+            rm -f "$APK.idsig"
+          done
+
       - name: Verify split APK contents
         shell: bash
         run: |
@@ -398,34 +422,84 @@ jobs:
             grep -Fxq "assets/tor/bridges/obfs4-tested.txt" "$APK_FILES"
             ls -lh "$APK"
           done
+          UNIVERSAL="$APK_DIR/app-universal-release.apk"
+          if [ ! -s "$UNIVERSAL" ]; then
+            echo "::error::Universal APK is missing."
+            exit 1
+          fi
+          unzip -tq "$UNIVERSAL"
+          unzip -Z1 "$UNIVERSAL" > /tmp/mh-vpn-apk-files-universal.txt
+          for abi in arm64-v8a armeabi-v7a; do
+            for core in libsingbox.so libaether.so libhev-socks5-tunnel.so libonionhop-hev.so libTor.so libLyrebird.so; do
+              if ! grep -Fxq "lib/$abi/$core" /tmp/mh-vpn-apk-files-universal.txt; then
+                echo "::error::Universal APK is missing $core for $abi."
+                exit 1
+              fi
+            done
+          done
+          ls -lh "$UNIVERSAL"
 
-      - name: Verify signed split APKs
+      - name: Verify signed APKs
         if: ${{ github.event_name == 'push' || inputs.publish_release }}
         run: |
+          set -euo pipefail
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
-          "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-arm64-v8a-release.apk
-          "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-armeabi-v7a-release.apk
+          for APK in \
+            app/build/outputs/apk/release/app-arm64-v8a-release.apk \
+            app/build/outputs/apk/release/app-armeabi-v7a-release.apk \
+            app/build/outputs/apk/release/app-universal-release.apk; do
+            OUT="$("$APKSIGNER" verify --verbose --print-certs "$APK")"
+            echo "$OUT"
+            echo "$OUT" | grep -Fq "Verified using v1 scheme (JAR signing): true"
+            echo "$OUT" | grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true"
+            echo "$OUT" | grep -Fq "Verified using v3 scheme (APK Signature Scheme v3): true"
+          done
 
       - name: Name signed split reissue APKs
         if: ${{ github.event_name == 'push' || inputs.publish_release }}
         run: |
-          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk MH-VPN-v2.1.8.3-reissued-arm64-v8a.apk
-          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk MH-VPN-v2.1.8.3-reissued-armeabi-v7a.apk
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk MH-VPN-v2.1.8.4-reissued-arm64-v8a.apk
+          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk MH-VPN-v2.1.8.4-reissued-armeabi-v7a.apk
+          cp app/build/outputs/apk/release/app-universal-release.apk MH-VPN-v2.1.8.4-universal.apk
 
-      - name: Publish split assets to v2.1.8.3 Release
+      - name: Publish assets to v2.1.8.4 Release
         if: ${{ github.event_name == 'push' || inputs.publish_release }}
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v2.1.8.3
+          RELEASE_TAG: v2.1.8.4
         run: |
           set -euo pipefail
           if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-              --title "MH VPN v2.1.8.3" \
-              --notes "MH VPN 2.1.8.3: بسته‌بندی و امضای APK با هر سه طرح v1/v2/v3 برای سازگاری بیشتر نصب‌کننده‌های اندروید؛ بدون تغییر در قابلیت‌های نسخه 2.1.8.2."
+              --title "MH VPN v2.1.8.4" \
+              --notes "MH VPN 2.1.8.4: امضای مجدد APK با هر سه طرح v1/v2/v3، انتشار نسخه Universal برای هر دو معماری، و بررسی مجدد فایل آپلودشده در Release."
           fi
           gh release upload "$RELEASE_TAG" \
-            MH-VPN-v2.1.8.3-reissued-arm64-v8a.apk \
-            MH-VPN-v2.1.8.3-reissued-armeabi-v7a.apk \
+            MH-VPN-v2.1.8.4-reissued-arm64-v8a.apk \
+            MH-VPN-v2.1.8.4-reissued-armeabi-v7a.apk \
+            MH-VPN-v2.1.8.4-universal.apk \
             --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Verify published release assets
+        if: ${{ github.event_name == 'push' || inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: v2.1.8.4
+        run: |
+          set -euo pipefail
+          DIR="$RUNNER_TEMP/mh-vpn-published"
+          rm -rf "$DIR"
+          mkdir -p "$DIR"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$DIR" --clobber \
+            --pattern "MH-VPN-v2.1.8.4-reissued-arm64-v8a.apk" \
+            --pattern "MH-VPN-v2.1.8.4-reissued-armeabi-v7a.apk" \
+            --pattern "MH-VPN-v2.1.8.4-universal.apk"
+          for name in \
+            MH-VPN-v2.1.8.4-reissued-arm64-v8a.apk \
+            MH-VPN-v2.1.8.4-reissued-armeabi-v7a.apk \
+            MH-VPN-v2.1.8.4-universal.apk; do
+            cmp "$name" "$DIR/$name"
+            unzip -tq "$DIR/$name"
+            sha256sum "$DIR/$name"
+          done
