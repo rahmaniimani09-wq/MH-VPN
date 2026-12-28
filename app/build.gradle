@@ -27,6 +27,10 @@ android {
     namespace 'com.mhvpn.app'
     compileSdk 34
 
+    buildFeatures {
+        buildConfig true
+    }
+
     defaultConfig {
         applicationId "com.mhvpn.app"
         minSdk 29
