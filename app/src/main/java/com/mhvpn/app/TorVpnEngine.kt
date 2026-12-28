@@ -4,7 +4,7 @@ import android.content.Context
 import android.os.Process as AndroidProcess
 import android.os.SystemClock
 import android.system.Os
-import io.github.center2055.onionhop.hev.TProxyService
+import com.mhvpn.app.tor.OnionHopTProxyService as TProxyService
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
@@ -157,7 +157,7 @@ object TorVpnEngine {
             runCatching { TProxyService.TProxyAnswerNames(false) }
             stopInternal()
             if (t.message != "Tor startup cancelled") {
-                onLog("✕ اتصال Tor آماده نشد: ${t.message ?: t.javaClass.simpleName}")
+                onLog("✕ اتصال Tor آماده نشد: ${throwableText(t)}")
             }
             -1
         }
@@ -172,6 +172,7 @@ object TorVpnEngine {
     fun buildTunConfig(socksPort: Int, epoch: Int): String = """
         tunnel:
           mtu: 1280
+          ipv4: $TUN_ADDRESS
           icmp: 'off'
         socks5:
           address: $SOCKS_HOST
@@ -223,6 +224,15 @@ object TorVpnEngine {
         val path = file.absolutePath
         require(path.matches(Regex("/[A-Za-z0-9/._~-]+"))) { "Tor file path contains unsupported characters" }
         return path
+    }
+
+    private fun throwableText(t: Throwable): String {
+        val messages = generateSequence(t) { it.cause }
+            .mapNotNull { it.message?.takeIf(String::isNotBlank) }
+            .distinct()
+            .take(3)
+            .toList()
+        return messages.joinToString(" ← ").ifBlank { t.javaClass.simpleName }
     }
 
     private fun stopInternal() {

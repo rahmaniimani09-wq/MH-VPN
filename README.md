@@ -12,6 +12,12 @@
 - **WARP over WireGuard و WireGuard شخصی/عمومی:** ثبت دستگاه، سنجش endpoint و پشتیبانی از پروفایل شخصی
 - **Tor (OnionHop):** پل‌های obfs4 و تونل TCP-only مبتنی بر Hev وصله‌شده؛ اتصال فقط پس از bootstrap کامل Tor اعلام می‌شود
 
+## امکانات نسخه ۲.۱.۸
+- **رفع خرابی موتورها:** حذف R8 از ساخت انتشار تا کلاس‌های JNI و پل بازتابی Xray حذف نشوند؛ تونل عمومی دوباره از هستهٔ رسمی Hev استفاده می‌کند
+- **رفع خطای Xray:** نوع بازگشتی هر کال‌بک مطابق امضای واقعی آن انتخاب می‌شود و در صورت شکست Xray، همان سرور با sing-box آزمایش می‌شود
+- **Tor پایدار:** کتابخانهٔ وصله‌شدهٔ OnionHop با نام و کلاس JNI جداگانه ساخته می‌شود و تونل آن دیگر با تونل عمومی تعارض ندارد
+- **گزارش بدون پرش:** گزارش زنده تا وقتی کاربر به انتهای آن برگردد به‌طور خودکار اسکرول نمی‌شود
+
 ## امکانات نسخه ۲.۱.۷
 - **گزارش جزئی و قابل‌کپی:** نمایش حداکثر ۶۰۰ خط گزارش همراه با زمان، انتخاب متن، کپی و پاک‌کردن
 - **تازه‌سازی بهتر سرورها:** دریافت و سنجش هم‌زمان از منابع بیشتر، به‌روزرسانی پس‌زمینهٔ دوره‌ای و استفاده از فهرست ذخیره‌شده برای اتصال سریع‌تر
@@ -62,7 +68,7 @@
 - `app/src/main/java/com/mhvpn/app/MainActivity.kt` — رابط کاربری اصلی، مدیریت تنظیمات و صفحات ورود
 - `app/src/main/java/com/mhvpn/app/MhVpnService.kt` — سرویس VpnService اندروید و مدیریت تونل (`hev-socks5-tunnel`)
 - `app/src/main/java/com/mhvpn/app/FirefoxVpnEngine.kt` — مدیریت هسته `libarmanvpn.so` و احراز هویت موزیلا
-- `app/src/main/java/com/mhvpn/app/TorVpnEngine.kt` — Tor، پل‌های obfs4 و bootstrap؛ هستهٔ TUN از wrapper JNI در `io.github.center2055.onionhop.hev`
+- `app/src/main/java/com/mhvpn/app/TorVpnEngine.kt` — Tor، پل‌های obfs4 و bootstrap؛ هستهٔ TUN از wrapper JNI در `com.mhvpn.app.tor`
 - `app/src/main/java/com/mhvpn/app/NewsCenter.kt` — واکشی فقط‌خواندنی متن و زمان پست‌های عمومی Telegram
 - `app/src/main/java/com/mhvpn/app/NetworkSmartAnalyzer.kt` — تست هوشمند شبکه و انتخاب خودکار بهترین موتور
 - `app/src/main/java/com/mhvpn/app/SingBoxConfigBuilder.kt` — ساخت کانفیگ تک‌سروره و بالانسر چندسروره برای sing-box
@@ -76,11 +82,11 @@
 
 ## ساخت و توزیع
 
-CI، Hev را از OnionHop commit `79dc3b648a44d0088a382f4268e3a4f1d9b125ae` با NDK می‌سازد و bundleهای Tor را با fingerprint امضای `EF6E286DDA85EA2A4BA7DE684E2C6E8793298290` و checksum ثابت می‌سنجد. فهرست bridge اولیه از همان commit می‌آید؛ برای بازسازی Tor، `bash scripts/fetch-tor.sh` را اجرا کنید.
+CI، Hev وصله‌شده را از OnionHop commit `79dc3b648a44d0088a382f4268e3a4f1d9b125ae` با NDK و نام کتابخانهٔ مستقل `libonionhop-hev.so` می‌سازد و bundleهای Tor را با fingerprint امضای `EF6E286DDA85EA2A4BA7DE684E2C6E8793298290` و checksum ثابت می‌سنجد. فهرست bridge اولیه از همان commit می‌آید؛ برای بازسازی Tor، `bash scripts/fetch-tor.sh` را اجرا کنید.
 
 ساخت عادی CI همچنان APK آزمایشی debug می‌دهد. کلید انتشار تازه با RSA-3072 ساخته می‌شود؛ secret تصادفی ۲۵۶بیتی در GitHub Actions نگه‌داری می‌شود و keystore فقط به‌شکل رمز‌شده با AES-256 در asset جداگانهٔ Release قرار می‌گیرد. فایل keystore خام نه در مخزن ثبت می‌شود و نه در log/artifact قرار می‌گیرد.
 
-برای مقداردهی یک‌باره، در Actions گزینهٔ `Initialize MH VPN release signing key` را اجرا کنید. سپس `Build MH VPN v2.1.7` را با `publish_release` اجرا کنید؛ دو APK جداگانهٔ ARM64 و ARM32 با کلید پایدار به Release `v2.1.7` اضافه می‌شوند و APK اصلی قبلی دست‌نخورده می‌ماند. نسخه همچنان `2.1.7` و `versionCode` برابر `2107` است. به‌دلیل تغییر کلید امضا، نصب‌های پیش از کلید جدید نیاز به حذف و نصب تمیز دارند؛ از آن پس همین کلید در انتشارهای بعدی استفاده می‌شود.
+برای مقداردهی یک‌باره، در Actions گزینهٔ `Initialize MH VPN release signing key` را اجرا کنید. سپس `Build MH VPN v2.1.8` را با `publish_release` اجرا کنید؛ دو APK جداگانهٔ ARM64 و ARM32 با کلید پایدار به Release `v2.1.8` اضافه می‌شوند. نسخه `2.1.8` و `versionCode` برابر `2108` است. کلید امضا همچنان از asset رمز‌شدهٔ Release `v2.1.7` خوانده می‌شود و خودِ آن Release و APK اصلی دست‌نخورده می‌مانند. نصب‌های امضاشده با کلید قدیمی نیاز به حذف و نصب تمیز دارند؛ از نسخهٔ ۲.۱.۷ به بعد همین کلید پایدار استفاده می‌شود.
 
 ## مجوز
 این پروژه تحت مجوز **GNU Affero General Public License v3.0** منتشر می‌شود (فایل `LICENSE`). شرط‌های انتساب تکمیلی طبق بند ۷ همین مجوز در فایل `NOTICE` آمده‌اند.

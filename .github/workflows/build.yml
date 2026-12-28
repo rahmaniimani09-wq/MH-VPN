@@ -1,4 +1,4 @@
-name: Build MH VPN v2.1.7
+name: Build MH VPN v2.1.8
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: Sign separate ARM32 and ARM64 fresh-install APKs and publish both in the existing v2.1.7 Release
+        description: Sign separate ARM32 and ARM64 fresh-install APKs and publish both in Release v2.1.8
         required: true
         type: boolean
         default: false
@@ -135,7 +135,7 @@ jobs:
               fallback.save(flag_out)
           EOF
 
-      - name: Download pinned Xray and Geo data assets
+      - name: Download pinned Xray, Hev and Geo data assets
         shell: bash
         run: |
           set -euo pipefail
@@ -144,13 +144,16 @@ jobs:
           curl -fsSL --retry 3 https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.12.22/libv2ray.aar -o app/libs/libv2ray.aar
           echo "6dd2e2a0d7a07713790b96109020667594db920153c5a0e924a7dbfa166330e0  app/libs/libv2ray.aar" | sha256sum -c -
 
+          curl -fsSL --retry 3 https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel.aar -o app/libs/hev-socks5-tunnel.aar
+          echo "1bbdf035cf1185bcff63a3c8396b4949cff8cf385023d3f4d16dff786902ad34  app/libs/hev-socks5-tunnel.aar" | sha256sum -c -
+
           GEO_RELEASE="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612262203"
           curl -fsSL --retry 3 "$GEO_RELEASE/geoip.dat" -o app/src/main/assets/geoip.dat
           echo "ee2eef2e340ee28729eb2a81929e20fc4662a98151f893f1a04bf4b275606ffc  app/src/main/assets/geoip.dat" | sha256sum -c -
           curl -fsSL --retry 3 "$GEO_RELEASE/geosite.dat" -o app/src/main/assets/geosite.dat
           echo "93eaac495191bcde81800f0de78d5f48615fb40f5c3aa4a7b1e7d27a26e9f6c2  app/src/main/assets/geosite.dat" | sha256sum -c -
 
-      - name: Build patched Hev from pinned OnionHop source
+      - name: Build patched Tor Hev from pinned OnionHop source
         shell: bash
         run: |
           set -euo pipefail
@@ -164,20 +167,26 @@ jobs:
           HEV_JNI="/tmp/onionhop/android/hev/src/main/jni"
           NDK_BUILD="$ANDROID_HOME/ndk/$NDK_VERSION/ndk-build"
           test -x "$NDK_BUILD"
-          "$NDK_BUILD" -C "$HEV_JNI" NDK_PROJECT_PATH="$HEV_JNI" APP_BUILD_SCRIPT="$HEV_JNI/Android.mk" NDK_LIBS_OUT="$HEV_JNI/libs" APP_ABI="arm64-v8a armeabi-v7a" -j2
+          "$NDK_BUILD" -C "$HEV_JNI" NDK_PROJECT_PATH="$HEV_JNI" \
+            APP_BUILD_SCRIPT="$HEV_JNI/Android.mk" NDK_LIBS_OUT="$HEV_JNI/libs" \
+            APP_ABI="arm64-v8a armeabi-v7a" \
+            APP_CFLAGS="-O3 -DPKGNAME=com/mhvpn/app/tor -DCLSNAME=OnionHopTProxyService" -j2
           for abi in arm64-v8a armeabi-v7a; do
             source="$HEV_JNI/libs/$abi/libhev-socks5-tunnel.so"
             if [ ! -s "$source" ]; then
               source="$(find /tmp/onionhop/android/hev -type f -path "*/$abi/libhev-socks5-tunnel.so" -print -quit)"
             fi
             if [ -z "$source" ] || [ ! -s "$source" ]; then
-              echo "::error::Built Hev library for $abi was not found."
-              find /tmp/onionhop/android/hev -type f -name 'libhev-socks5-tunnel.so' -print
+              echo "::error::Built Tor Hev library for $abi was not found."
+              exit 1
+            fi
+            if ! strings "$source" | grep -Fq 'com/mhvpn/app/tor/OnionHopTProxyService'; then
+              echo "::error::Tor Hev library for $abi was not built with the app's JNI class."
               exit 1
             fi
             mkdir -p "app/src/main/jniLibs/$abi"
-            cp "$source" "app/src/main/jniLibs/$abi/libhev-socks5-tunnel.so"
-            chmod 0755 "app/src/main/jniLibs/$abi/libhev-socks5-tunnel.so"
+            cp "$source" "app/src/main/jniLibs/$abi/libonionhop-hev.so"
+            chmod 0755 "app/src/main/jniLibs/$abi/libonionhop-hev.so"
           done
 
       - name: Fetch and verify Tor Browser Android bundles
@@ -339,6 +348,10 @@ jobs:
             echo "::error::libv2ray.aar is missing; refusing to upload APKs without the Xray core."
             exit 1
           fi
+          if [ ! -s app/libs/hev-socks5-tunnel.aar ]; then
+            echo "::error::hev-socks5-tunnel.aar is missing; refusing to upload APKs without the system tunnel."
+            exit 1
+          fi
           unzip -Z1 app/libs/libv2ray.aar | grep -E "^jni/(arm64-v8a|armeabi-v7a)/[^/]+\.so$" > /tmp/xray-cores.txt || true
           if [ ! -s /tmp/xray-cores.txt ]; then
             echo "::error::libv2ray.aar contains no supported native cores."
@@ -357,7 +370,7 @@ jobs:
             unzip -tq "$APK"
             APK_FILES="/tmp/mh-vpn-apk-files-$abi.txt"
             unzip -Z1 "$APK" > "$APK_FILES"
-            for core in libsingbox.so libaether.so libhev-socks5-tunnel.so libTor.so libLyrebird.so; do
+            for core in libsingbox.so libaether.so libhev-socks5-tunnel.so libonionhop-hev.so libTor.so libLyrebird.so; do
               if ! grep -Fxq "lib/$abi/$core" "$APK_FILES"; then
                 echo "::error::Split APK for $abi is missing $core."
                 exit 1
@@ -376,6 +389,11 @@ jobs:
                 exit 1
               fi
             done < /tmp/xray-cores.txt
+            for dex in $(grep -E '^classes[0-9]*\.dex$' "$APK_FILES"); do
+              unzip -p "$APK" "$dex"
+            done | strings > "/tmp/mh-vpn-dex-$abi.txt"
+            grep -Fq 'Lcom/mhvpn/app/tor/OnionHopTProxyService;' "/tmp/mh-vpn-dex-$abi.txt"
+            grep -Fq 'Lhev/htproxy/TProxyService;' "/tmp/mh-vpn-dex-$abi.txt"
             grep -Fxq "assets/tor/geoip" "$APK_FILES"
             grep -Fxq "assets/tor/bridges/obfs4-tested.txt" "$APK_FILES"
             ls -lh "$APK"
@@ -392,24 +410,22 @@ jobs:
       - name: Name signed split reissue APKs
         if: ${{ inputs.publish_release }}
         run: |
-          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk MH-VPN-v2.1.7-reissued-arm64-v8a.apk
-          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk MH-VPN-v2.1.7-reissued-armeabi-v7a.apk
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk MH-VPN-v2.1.8-reissued-arm64-v8a.apk
+          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk MH-VPN-v2.1.8-reissued-armeabi-v7a.apk
 
-      - name: Publish split assets and remove obsolete universal asset
+      - name: Publish split assets to v2.1.8 Release
         if: ${{ inputs.publish_release }}
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v2.1.7
+          RELEASE_TAG: v2.1.8
         run: |
           set -euo pipefail
-          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
-          gh release upload "$RELEASE_TAG" \
-            MH-VPN-v2.1.7-reissued-arm64-v8a.apk \
-            MH-VPN-v2.1.7-reissued-armeabi-v7a.apk \
-            --repo "$GITHUB_REPOSITORY" --clobber
-          obsolete_asset="MH-VPN-v2.1.7-reissued-universal.apk"
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-            --json assets --jq '.assets[].name' | grep -Fxq "$obsolete_asset"; then
-            gh release delete-asset "$RELEASE_TAG" "$obsolete_asset" \
-              --repo "$GITHUB_REPOSITORY" --yes
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "MH VPN v2.1.8" \
+              --notes "MH VPN 2.1.8: رفع خرابی موتورهای اتصال، تونل Tor، و پرش گزارش زنده هنگام اسکرول."
           fi
+          gh release upload "$RELEASE_TAG" \
+            MH-VPN-v2.1.8-reissued-arm64-v8a.apk \
+            MH-VPN-v2.1.8-reissued-armeabi-v7a.apk \
+            --repo "$GITHUB_REPOSITORY" --clobber

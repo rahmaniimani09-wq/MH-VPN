@@ -498,7 +498,7 @@ object FreeOfficialCores {
     ): Int {
         isAborted = false
         stopAll()
-        ensureXrayEnv(context)
+        ensureXrayEnv(context, onLog)
 
         val regionKey = preferredRegion.ifBlank { "ALL" }
         val prefs = context.getSharedPreferences(FAST_CACHE_PREFS, Context.MODE_PRIVATE)
@@ -516,7 +516,7 @@ object FreeOfficialCores {
                     onLog("تست مستقیم سرور انتخابی: ${pinned.country}...")
                     val reachable = AutoConfigHarvester.pingCandidate(pinned, context)
                     if (reachable != null) {
-                        val port = trySingleCandidateStable(reachable, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog, adBlock = adBlock)
+                        val port = trySingleCandidateStable(context, reachable, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog, adBlock = adBlock)
                         if (port > 0) {
                             AutoConfigHarvester.markAlive(reachable, context)
                             return port
@@ -535,7 +535,7 @@ object FreeOfficialCores {
             if (isAborted) return -1
             if (!attempted.add("${cand.host}:${cand.port}") || AutoConfigHarvester.isDead(cand, context)) continue
             onLog("⚡ تلاش سریع با سرور ذخیره‌شده #${idx + 1} (${candidateLatency(cand)})...")
-            val port = trySingleCandidateStable(cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog, adBlock = adBlock)
+            val port = trySingleCandidateStable(context, cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog, adBlock = adBlock)
             if (port > 0) {
                 AutoConfigHarvester.markAlive(cand, context)
                 return port
@@ -557,7 +557,7 @@ object FreeOfficialCores {
             if (isAborted) return -1
             if (!attempted.add("${cand.host}:${cand.port}") || AutoConfigHarvester.isDead(cand)) continue
             onLog("تست سرور تازه #${idx + 1}: ${cand.country} • ${candidateLatency(cand)}...")
-            val port = trySingleCandidateStable(cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = (idx < 4), onLog = onLog, adBlock = adBlock)
+            val port = trySingleCandidateStable(context, cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = (idx < 4), onLog = onLog, adBlock = adBlock)
             if (port > 0) {
                 AutoConfigHarvester.markAlive(cand, context)
                 return port
@@ -579,7 +579,7 @@ object FreeOfficialCores {
                 if (isAborted) return -1
                 if (!attempted.add("${cand.host}:${cand.port}") || AutoConfigHarvester.isDead(cand)) continue
                 onLog("تست سرور جایگزین #${idx + 1}: ${cand.country}...")
-                val port = trySingleCandidateStable(cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog, adBlock = adBlock)
+                val port = trySingleCandidateStable(context, cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog, adBlock = adBlock)
                 if (port > 0) {
                     AutoConfigHarvester.markAlive(cand, context)
                     return port
@@ -596,7 +596,7 @@ object FreeOfficialCores {
                 if (!attempted.add("${saved.host}:${saved.port}") || AutoConfigHarvester.isDead(saved, context)) continue
                 val cand = AutoConfigHarvester.pingCandidate(saved, context) ?: continue
                 onLog("تست نهایی سرور ذخیره‌شده #${idx + 1} (${cand.country})...")
-                val port = trySingleCandidateStable(cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog, adBlock = adBlock)
+                val port = trySingleCandidateStable(context, cand, vpnService, fragmentMode, prefs, poolPrefKey, strictSpeed = false, onLog = onLog, adBlock = adBlock)
                 if (port > 0) {
                     AutoConfigHarvester.markAlive(cand, context)
                     return port
@@ -610,6 +610,7 @@ object FreeOfficialCores {
     }
 
     private fun trySingleCandidateStable(
+        context: Context,
         candidate: AutoConfigHarvester.ServerCandidate,
         vpnService: VpnService,
         fragmentMode: Int,
@@ -632,9 +633,13 @@ object FreeOfficialCores {
             fragmentMode = fragmentMode,
             httpPort = httpPort,
             adBlock = adBlock
-        ) ?: return -1
+        ) ?: return trySingleSingBoxCandidate(
+            context, candidate, prefs, poolPrefKey, strictSpeed = strictSpeed, onLog = onLog, adBlock = adBlock
+        )
 
-        val controller = startXrayController(json, vpnService) ?: return -1
+        val controller = startXrayController(json, vpnService, onLog) ?: return trySingleSingBoxCandidate(
+            context, candidate, prefs, poolPrefKey, strictSpeed = strictSpeed, onLog = onLog, adBlock = adBlock
+        )
         synchronized(coreLock) {
             activeController = controller
             activeSocksPort = socksPort
@@ -651,7 +656,9 @@ object FreeOfficialCores {
             // دروازهٔ سریع: سرور مرده زود کنار می‌رود و معطل تست کامل نمی‌شود.
             if (SingBoxEngine.tlsHandshakeThroughSocks(socksPort, "www.gstatic.com", 3500) < 0) {
                 stopAll()
-                return -1
+                return trySingleSingBoxCandidate(
+                    context, candidate, prefs, poolPrefKey, strictSpeed = strictSpeed, onLog = onLog, adBlock = adBlock
+                )
             }
             // تست واقعی سرعت و پینگ از داخل SOCKS5
             val realProbe = SingBoxEngine.measureRealSpeedThroughSocks(socksPort)
@@ -685,7 +692,9 @@ object FreeOfficialCores {
         } catch (_: Throwable) { }
 
         stopAll()
-        return -1
+        return trySingleSingBoxCandidate(
+            context, candidate, prefs, poolPrefKey, strictSpeed = strictSpeed, onLog = onLog, adBlock = adBlock
+        )
     }
 
     private fun verifyRealBypassFast(httpPort: Int, timeoutMs: Long): Long {
@@ -787,7 +796,7 @@ object FreeOfficialCores {
         }
     }
 
-    private fun ensureXrayEnv(context: Context) {
+    private fun ensureXrayEnv(context: Context, onLog: (String) -> Unit) {
         if (envInitialized) return
         synchronized(coreLock) {
             if (envInitialized) return
@@ -813,11 +822,14 @@ object FreeOfficialCores {
                     }
                 }
                 envInitialized = true
-            } catch (_: Throwable) { }
+            } catch (t: Throwable) {
+                val root = generateSequence(t) { it.cause }.last()
+                onLog("⚠ آماده‌سازی Xray ناموفق بود: ${root.message?.take(180) ?: root.javaClass.simpleName}")
+            }
         }
     }
 
-    private fun startXrayController(configJson: String, vpnService: VpnService): Any? {
+    private fun startXrayController(configJson: String, vpnService: VpnService, onLog: (String) -> Unit): Any? {
         return try {
             val libClass = Class.forName("libv2ray.Libv2ray")
             val newCtrlMethod = libClass.methods.firstOrNull { it.name == "newCoreController" }
@@ -827,14 +839,14 @@ object FreeOfficialCores {
                     cbInterface.classLoader,
                     arrayOf(cbInterface)
                 ) { _, method, args ->
-                    when (method.name) {
-                        "protect" -> {
-                            val fd = (args?.firstOrNull() as? Number)?.toInt() ?: -1
-                            if (fd >= 0) try { vpnService.protect(fd) } catch (_: Throwable) { }
-                            true
-                        }
-                        "onEmitStatus", "startup", "shutdown", "prepare" -> 0L
-                        else -> when (method.returnType) {
+                    if (method.name == "protect") {
+                        val fd = (args?.firstOrNull() as? Number)?.toInt() ?: -1
+                        if (fd >= 0) try { vpnService.protect(fd) } catch (_: Throwable) { }
+                        true
+                    } else {
+                        // gomobile callbacks do not all return the same primitive type.
+                        // Return exactly what the declared method expects.
+                        when (method.returnType) {
                             java.lang.Long.TYPE -> 0L
                             java.lang.Integer.TYPE -> 0
                             java.lang.Boolean.TYPE -> true
@@ -842,16 +854,31 @@ object FreeOfficialCores {
                         }
                     }
                 }
-                val ctrl = newCtrlMethod.invoke(null, cbProxy) ?: return null
-                val startMethod = ctrl.javaClass.methods.firstOrNull { it.name == "startLoop" } ?: return null
+                val ctrl = newCtrlMethod.invoke(null, cbProxy)
+                if (ctrl == null) {
+                    onLog("⚠ Xray کنترلر نساخت؛ آزمون با sing-box.")
+                    return null
+                }
+                val startMethod = ctrl.javaClass.methods.firstOrNull { it.name == "startLoop" }
+                if (startMethod == null) {
+                    onLog("⚠ Xray متد startLoop را ندارد؛ آزمون با sing-box.")
+                    return null
+                }
                 when (startMethod.parameterTypes.size) {
                     1 -> startMethod.invoke(ctrl, configJson)
                     2 -> startMethod.invoke(ctrl, configJson, 0)
-                    else -> return null
+                    else -> {
+                        onLog("⚠ Xray امضای startLoop پشتیبانی‌نشده دارد؛ آزمون با sing-box.")
+                        return null
+                    }
                 }
                 ctrl
             } else {
-                val legacyMethod = libClass.methods.firstOrNull { it.name == "newV2RayPoint" } ?: return null
+                val legacyMethod = libClass.methods.firstOrNull { it.name == "newV2RayPoint" }
+                if (legacyMethod == null) {
+                    onLog("⚠ کتابخانه Xray در این ساخت پیدا نشد؛ آزمون با sing-box.")
+                    return null
+                }
                 val cbInterface = legacyMethod.parameterTypes[0]
                 val cbProxy = ReflectProxy.newProxyInstance(
                     cbInterface.classLoader,
@@ -868,12 +895,18 @@ object FreeOfficialCores {
                     legacyMethod.invoke(null, cbProxy, false)
                 } else {
                     legacyMethod.invoke(null, cbProxy)
-                } ?: return null
+                }
+                if (point == null) {
+                    onLog("⚠ Xray نقطهٔ اتصال نساخت؛ آزمون با sing-box.")
+                    return null
+                }
                 point.javaClass.methods.firstOrNull { it.name == "setConfigureFileContent" }?.invoke(point, configJson)
                 point.javaClass.methods.firstOrNull { it.name == "runLoop" }?.invoke(point, false)
                 point
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            val root = generateSequence(t) { it.cause }.last()
+            onLog("⚠ Xray راه‌اندازی نشد: ${root.message?.take(180) ?: root.javaClass.simpleName}؛ آزمون با sing-box.")
             null
         }
     }

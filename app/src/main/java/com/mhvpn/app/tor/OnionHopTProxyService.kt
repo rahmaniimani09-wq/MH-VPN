@@ -1,9 +1,12 @@
-package io.github.center2055.onionhop.hev
+package com.mhvpn.app.tor
 
-/** JNI entry points matching the patched Hev tunnel built from OnionHop's pinned source. */
-object TProxyService {
+/**
+ * JNI bridge for the HEV tunnel built with OnionHop's DNS/bootstrapping patches.
+ * The native library is registered for this exact class, so it must not be moved or renamed.
+ */
+object OnionHopTProxyService {
     init {
-        System.loadLibrary("hev-socks5-tunnel")
+        System.loadLibrary("onionhop-hev")
     }
 
     @JvmStatic external fun TProxyStartService(configPath: String, fd: Int): Boolean

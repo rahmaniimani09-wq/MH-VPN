@@ -16,7 +16,8 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
-import io.github.center2055.onionhop.hev.TProxyService
+import com.mhvpn.app.tor.OnionHopTProxyService
+import hev.htproxy.TProxyService
 import java.io.File
 import java.time.LocalTime
 import java.util.concurrent.CopyOnWriteArrayList
@@ -86,6 +87,7 @@ class MhVpnService : VpnService() {
     private var statsTask: ScheduledFuture<*>? = null
     private var tunInterface: ParcelFileDescriptor? = null
     private val tproxyRunning = AtomicBoolean(false)
+    private val torTproxyRunning = AtomicBoolean(false)
 
     private var lastRxBytes: Long = 0L
     private var lastTxBytes: Long = 0L
@@ -502,10 +504,10 @@ class MhVpnService : VpnService() {
             val confFile = File(cacheDir, "tor-tproxy.conf")
             confFile.writeText(TorVpnEngine.buildTunConfig(socksPort, TorVpnEngine.nextEpoch(this)))
 
-            TProxyService.TProxyAnswerNames(false)
-            if (!TProxyService.TProxyStartService(confFile.absolutePath, pfd.fd)) {
+            OnionHopTProxyService.TProxyAnswerNames(false)
+            if (!OnionHopTProxyService.TProxyStartService(confFile.absolutePath, pfd.fd)) {
                 appendLog("✕ تونل IPv4 مخصوص Tor شروع نشد.")
-                runCatching { TProxyService.TProxyStopService() }
+                runCatching { OnionHopTProxyService.TProxyStopService() }
                 stopTun2Socks()
                 return false
             }
@@ -519,27 +521,37 @@ class MhVpnService : VpnService() {
                     Thread.currentThread().interrupt()
                     break
                 }
-                val running = runCatching { TProxyService.TProxyIsRunning() }.getOrDefault(false)
+                val running = runCatching { OnionHopTProxyService.TProxyIsRunning() }.getOrDefault(false)
                 readyChecks = if (running) readyChecks + 1 else 0
             }
             if (readyChecks < 2) {
                 appendLog("✕ تونل Tor پس از شروع آماده نشد.")
-                runCatching { TProxyService.TProxyAnswerNames(false) }
-                runCatching { TProxyService.TProxyStopService() }
+                runCatching { OnionHopTProxyService.TProxyAnswerNames(false) }
+                runCatching { OnionHopTProxyService.TProxyStopService() }
                 stopTun2Socks()
                 false
             } else {
-                TProxyService.TProxyAnswerNames(true)
+                OnionHopTProxyService.TProxyAnswerNames(true)
+                torTproxyRunning.set(true)
                 tproxyRunning.set(true)
                 true
             }
         } catch (e: Throwable) {
-            appendLog("خطای تونل Tor: ${e.message}")
-            runCatching { TProxyService.TProxyAnswerNames(false) }
-            runCatching { TProxyService.TProxyStopService() }
+            appendLog("خطای تونل Tor: ${throwableText(e)}")
+            runCatching { OnionHopTProxyService.TProxyAnswerNames(false) }
+            runCatching { OnionHopTProxyService.TProxyStopService() }
             stopTun2Socks()
             false
         }
+    }
+
+    private fun throwableText(t: Throwable): String {
+        val messages = generateSequence(t) { it.cause }
+            .mapNotNull { it.message?.takeIf(String::isNotBlank) }
+            .distinct()
+            .take(3)
+            .toList()
+        return messages.joinToString(" ← ").ifBlank { t.javaClass.simpleName }
     }
 
     private fun startTun2Socks(socksPort: Int, profileDns: String?, requestedMtu: Int = TUN_MTU): Boolean {
@@ -615,7 +627,7 @@ class MhVpnService : VpnService() {
                 }
             }
         } catch (e: Throwable) {
-            appendLog("خطای تونل: ${e.message}")
+            appendLog("خطای تونل: ${throwableText(e)}")
             runCatching { TProxyService.TProxyStopService() }
             stopTun2Socks()
             false
@@ -623,7 +635,12 @@ class MhVpnService : VpnService() {
     }
 
     private fun stopTun2Socks() {
-        if (tproxyRunning.compareAndSet(true, false)) {
+        val wasTor = torTproxyRunning.compareAndSet(true, false)
+        if (wasTor) {
+            runCatching { OnionHopTProxyService.TProxyAnswerNames(false) }
+            runCatching { OnionHopTProxyService.TProxyStopService() }
+        }
+        if (tproxyRunning.compareAndSet(true, false) && !wasTor) {
             try {
                 TProxyService.TProxyStopService()
             } catch (_: Throwable) { }
@@ -636,7 +653,10 @@ class MhVpnService : VpnService() {
 
     private fun readTunnelBytes(): Pair<Long, Long> {
         if (tproxyRunning.get()) {
-            val stats = runCatching { TProxyService.TProxyGetStats() }.getOrNull()
+            val stats = runCatching {
+                if (torTproxyRunning.get()) OnionHopTProxyService.TProxyGetStats()
+                else TProxyService.TProxyGetStats()
+            }.getOrNull()
             if (stats != null && stats.size >= 4) {
                 val upBytes = stats[1].coerceAtLeast(0L)
                 val downBytes = stats[3].coerceAtLeast(0L)

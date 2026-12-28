@@ -80,7 +80,7 @@ import java.util.concurrent.atomic.AtomicReference
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        private const val APP_VERSION = "2.1.7"
+        private const val APP_VERSION = "2.1.8"
         private const val TELEGRAM_URL = "https://t.me/mhvpn_official"
         private const val GITHUB_LATEST_API = "https://api.github.com/repos/rahmaniimani09-wq/MH-VPN/releases/latest"
         private const val GITHUB_RELEASES_URL = "https://github.com/rahmaniimani09-wq/MH-VPN/releases"
@@ -124,6 +124,7 @@ class MainActivity : AppCompatActivity() {
     private var lastFeedbackState = MhVpnService.currentState
 
     private var logsExpanded = false
+    private var logAutoScroll = true
     private var pulseAnimator: AnimatorSet? = null
     private var tgPopupShownForSession: Long = 0L
 
@@ -914,6 +915,10 @@ class MainActivity : AppCompatActivity() {
                 logsExpanded = !logsExpanded
                 logScrollView.visibility = if (logsExpanded) View.VISIBLE else View.GONE
                 text = if (logsExpanded) "📋 گزارش زنده اتصال ▴" else "📋 گزارش زنده اتصال ▾"
+                if (logsExpanded) {
+                    logAutoScroll = true
+                    logScrollView.post { logScrollView.fullScroll(View.FOCUS_DOWN) }
+                }
             }
         }
         logCard.addView(tvLogToggle)
@@ -957,6 +962,11 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(185)
             ).apply { topMargin = dp(8) }
+            setOnScrollChangeListener { view, _, scrollY, _ ->
+                val childHeight = (view as ScrollView).getChildAt(0)?.height ?: 0
+                val distanceFromBottom = childHeight - (scrollY + view.height)
+                logAutoScroll = distanceFromBottom <= dp(24)
+            }
         }
         tvLogBox = TextView(this).apply {
             text = "آماده شروع اتصال..."
@@ -1199,7 +1209,7 @@ class MainActivity : AppCompatActivity() {
         val text = if (MhVpnService.logLines.isEmpty()) "آماده شروع اتصال..."
         else MhVpnService.logLines.joinToString("\n")
         tvLogBox.text = text
-        if (::logScrollView.isInitialized && logsExpanded) {
+        if (::logScrollView.isInitialized && logsExpanded && logAutoScroll) {
             logScrollView.post { logScrollView.fullScroll(View.FOCUS_DOWN) }
         }
     }
