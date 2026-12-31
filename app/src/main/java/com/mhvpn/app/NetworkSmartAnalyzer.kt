@@ -80,14 +80,8 @@ object NetworkSmartAnalyzer {
 
     fun getSavedEngineMode(context: Context): Int {
         val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val mode = p.getInt(KEY_ENGINE_MODE, 0).coerceIn(0, TorVpnEngine.MODE)
-        if (mode == WireGuardProfile.MODE || mode == WireGuardProfile.PUBLIC_MODE ||
-            mode == RETIRED_PROPRIETARY_MODE
-        ) {
-            p.edit().putInt(KEY_ENGINE_MODE, 0).apply()
-            return 0
-        }
-        return mode
+        // ← Only read the saved mode, never wipe user preferences
+        return p.getInt(KEY_ENGINE_MODE, 0).coerceIn(0, TorVpnEngine.MODE)
     }
 
     fun setSavedEngineMode(context: Context, mode: Int) {
