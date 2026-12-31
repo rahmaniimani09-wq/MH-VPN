@@ -151,7 +151,7 @@ jobs:
           curl -fsSL --retry 3 "$GEO_RELEASE/geoip.dat" -o app/src/main/assets/geoip.dat
           echo "ee2eef2e340ee28729eb2a81929e20fc4662a98151f893f1a04bf4b275606ffc  app/src/main/assets/geoip.dat" | sha256sum -c -
           curl -fsSL --retry 3 "$GEO_RELEASE/geosite.dat" -o app/src/main/assets/geosite.dat
-          echo "93eaac495191bcde81800f0de78d5f48615fb40f5c3aa4a7b1e7d27a26e9f6c2  app/src/main/assets/geosite.dat" | sha256sum -c -
+          echo "e54bde4aa4815a0c31c1ce3d56b2c7a4d92bc91fe11156c61d99b644db9f6322  app/src/main/assets/geosite.dat" | sha256sum -c -
 
       - name: Build patched Tor Hev from pinned OnionHop source
         shell: bash
