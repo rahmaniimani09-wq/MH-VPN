@@ -147,7 +147,7 @@ jobs:
           curl -fsSL --retry 3 https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel.aar -o app/libs/hev-socks5-tunnel.aar
           echo "1bbdf035cf1185bcff63a3c8396b4949cff8cf385023d3f4d16dff786902ad34  app/libs/hev-socks5-tunnel.aar" | sha256sum -c -
 
-          GEO_RELEASE="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612262203"
+          GEO_RELEASE="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/latest"
           curl -fsSL --retry 3 "$GEO_RELEASE/geoip.dat" -o app/src/main/assets/geoip.dat
           echo "ee2eef2e340ee28729eb2a81929e20fc4662a98151f893f1a04bf4b275606ffc  app/src/main/assets/geoip.dat" | sha256sum -c -
           curl -fsSL --retry 3 "$GEO_RELEASE/geosite.dat" -o app/src/main/assets/geosite.dat
