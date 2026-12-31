@@ -81,12 +81,12 @@ object NetworkSmartAnalyzer {
     fun getSavedEngineMode(context: Context): Int {
         val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         // ← Only read the saved mode, never wipe user preferences
-        return p.getInt(KEY_ENGINE_MODE, 0).coerceIn(0, TorVpnEngine.MODE)
+        return p.getInt(KEY_ENGINE_MODE, 0).coerceIn(0, DxtunEngine.MODE)
     }
 
     fun setSavedEngineMode(context: Context, mode: Int) {
         val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        p.edit().putInt(KEY_ENGINE_MODE, mode.coerceIn(0, TorVpnEngine.MODE)).apply()
+        p.edit().putInt(KEY_ENGINE_MODE, mode.coerceIn(0, DxtunEngine.MODE)).apply()
     }
 
     fun getEngineShortName(mode: Int): String = when (mode) {
@@ -101,6 +101,7 @@ object NetworkSmartAnalyzer {
         WarpWireGuardEngine.MODE -> "WARP WireGuard"
         PublicWireGuardEngine.MODE -> "Public WireGuard"
         TorVpnEngine.MODE -> "Tor (OnionHop)"
+        DxtunEngine.MODE -> "dxtun (Tunnel)"
         else -> "Psiphon"
     }
 

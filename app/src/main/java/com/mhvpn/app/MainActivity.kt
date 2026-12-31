@@ -1118,6 +1118,8 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "ابتدا فایل .conf سرور WireGuard را وارد کنید.", Toast.LENGTH_LONG).show()
             openWireGuardProfileImport(mode)
             return
+        } else if (mode == DxtunEngine.MODE) {
+            // dxtun is a built-in tunnel engine; no extra configuration needed.
         }
         val prepIntent = VpnService.prepare(this)
         if (prepIntent != null) {
@@ -1577,6 +1579,7 @@ class MainActivity : AppCompatActivity() {
         val engines = listOf(
             Triple(5, "🦊 Firefox VPN", "تونل موزیلا • نیاز به ورود به حساب Firefox"),
             Triple(TorVpnEngine.MODE, "🧅 Tor (OnionHop)", "پل‌های obfs4 • تونل IPv4 • UDP و IPv6 عبور نمی‌کنند"),
+            Triple(DxtunEngine.MODE, "🔧 dxtun (Tunnel)", "هستهٔ Go split-tunnel • کمک به بهبود اتصال"),
             Triple(WarpWireGuardEngine.MODE, "🌐 WARP over WireGuard", "ثبت دستگاه کلودفلر • اسکن و آزمون خودکار IPهای تمیز"),
             Triple(6, "⚡ Aether (WARP واقعی)", "هسته مستقل و مستقیم کلودفلر با عبور از DPI (بدون سرور شلوغ عمومی)"),
             Triple(0, "Psiphon", "پایدار و همه‌کاره برای استفاده روزمره، وب‌گردی و اینستاگرام"),

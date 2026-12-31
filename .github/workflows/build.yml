@@ -237,6 +237,20 @@ jobs:
           GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libarmanvpn.so" ./cmd/arman-vpn-core || echo "Warning: arm64 arman-vpn-core build skipped"
           GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libarmanvpn.so" ./cmd/arman-vpn-core || echo "Warning: armv7 arman-vpn-core build skipped"
 
+      - name: Build dxtun Tunnel Engine (arm64-v8a & armeabi-v7a)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/dxtun
+          if [ ! -d "$GITHUB_WORKSPACE/app/src/main/jni/dxtun" ]; then
+            echo "::error::dxtun JNI source not found"
+            exit 1
+          fi
+          cd "$GITHUB_WORKSPACE/app/src/main/jni/dxtun"
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=1 GOFLAGS=-mod=mod go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libdxtun.so" . || echo "Warning: dxtun arm64 build skipped"
+          GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=1 GOFLAGS=-mod=mod go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libdxtun.so" . || echo "Warning: dxtun armv7 build skipped"
+          ls -lh "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/" "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/" || true
+
       - name: Install and validate sing-box 1.14.11 (Android arm64 & armv7)
         shell: bash
         run: |

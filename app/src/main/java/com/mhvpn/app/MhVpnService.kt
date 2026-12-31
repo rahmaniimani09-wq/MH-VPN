@@ -19,8 +19,7 @@ import androidx.core.app.NotificationCompat
 import com.mhvpn.app.tor.OnionHopTProxyService
 import hev.htproxy.TProxyService
 import java.io.File
-import java.time.LocalTime
-import java.util.concurrent.CopyOnWriteArrayList
+import java.time.LocalTimeimport java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -255,6 +254,20 @@ class MhVpnService : VpnService() {
                     onLog = ::appendLog,
                     forceNextServer = forceNextServer
                 )
+            }
+            DxtunEngine.MODE -> {
+                FreeOfficialCores.stopAll()
+                FirefoxVpnEngine.stop()
+                AetherEngine.stop()
+                val port = FreeOfficialCores.findFreeLocalPort()
+                val tunOk = startDxtunTun2Socks(port)
+                if (!tunOk || FreeOfficialCores.isAborted) {
+                    appendLog("✕ dxtun تونل را برقرار نکرد.")
+                    -1
+                } else {
+                    appendLog("✓ dxtun تونل فعال شد (سوکت محلی $port)")
+                    port
+                }
             }
             else -> FreeOfficialCores.startXraySmartAuto(
                 this,
@@ -555,6 +568,43 @@ class MhVpnService : VpnService() {
         }
     }
 
+    private fun startDxtunTun2Socks(socksPort: Int): Boolean {
+        return try {
+            stopTun2Socks()
+            val builder = Builder()
+                .setSession("MH VPN • dxtun")
+                .setMtu(TUN_MTU)
+                .addAddress(TUN_IPV4, TUN_IPV4_PREFIX)
+                .addAddress(TUN_IPV6, TUN_IPV6_PREFIX)
+                .addRoute("0.0.0.0", 0)
+                .addRoute("::", 0)
+                .addDnsServer("1.1.1.1")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
+            SplitTunnel.apply(builder, this, packageName)
+            val pfd = builder.establish() ?: run {
+                appendLog("✕ Android نتوانست رابط VPN مخصوص dxtun را بسازد.")
+                return false
+            }
+            tunInterface = pfd
+            appendLog("✓ رابط VPN مخصوص dxtun ساخته شد؛ راه‌اندازی dxtun روی SOCKS $socksPort...")
+            val ok = DxtunEngine.start(pfd.fd, TUN_MTU, socksPort, "1.1.1.1")
+            if (ok) {
+                tproxyRunning.set(true)
+                true
+            } else {
+                appendLog("✕ dxtun نتوانست تونل را شروع کند.")
+                runCatching { pfd.close() }
+                tunInterface = null
+                false
+            }
+        } catch (e: Throwable) {
+            appendLog("خطای تونل dxtun: ${throwableText(e)}")
+            runCatching { tunInterface?.close() }
+            tunInterface = null
+            false
+        }
+    }
+
     private fun throwableText(t: Throwable): String {
         val messages = generateSequence(t) { it.cause }
             .mapNotNull { it.message?.takeIf(String::isNotBlank) }
@@ -655,9 +705,13 @@ class MhVpnService : VpnService() {
             runCatching { OnionHopTProxyService.TProxyStopService() }
         }
         if (tproxyRunning.compareAndSet(true, false) && !wasTor) {
-            try {
-                TProxyService.TProxyStopService()
-            } catch (_: Throwable) { }
+            if (DxtunEngine.isAlive()) {
+                DxtunEngine.stop()
+            } else {
+                try {
+                    TProxyService.TProxyStopService()
+                } catch (_: Throwable) { }
+            }
         }
         try {
             tunInterface?.close()
