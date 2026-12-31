@@ -92,6 +92,12 @@ object SingBoxConfigBuilder {
                     put("tag", "local-dns")
                 })
             })
+            // DEPRECATED in sing-box 1.12.0, will be removed in 1.14.0:
+            // https://sing-box.github.io/docs/configuration/dns/#domainresolver
+            put("domain_resolver", JSONObject().apply {
+                put("type", "https")
+                put("server", "https://dns.google/dns-query")
+            })
             put("rules", JSONArray().apply {
                 put(JSONObject().apply {
                     put("action", "route")

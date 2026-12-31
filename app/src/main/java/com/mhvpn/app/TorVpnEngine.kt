@@ -222,7 +222,8 @@ object TorVpnEngine {
 
     private fun safePath(file: File): String {
         val path = file.absolutePath
-        require(path.matches(Regex("/[A-Za-z0-9/._~-]+"))) { "Tor file path contains unsupported characters" }
+        // Allow common Android native library path segments like arm64-v8a, armeabi-v7a
+        require(path.matches(Regex("/[A-Za-z0-9/._~\\-]+"))) { "Tor file path contains unsupported characters" }
         return path
     }
 
