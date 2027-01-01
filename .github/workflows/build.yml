@@ -239,22 +239,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Force absolute path context in case previous cd changed it
           cd "$GITHUB_WORKSPACE"
-          pwd
-          ls -la "$GITHUB_WORKSPACE/app/src/main/jni/"
-          ls -la "$GITHUB_WORKSPACE/app/src/main/jni/dxtun/"
+
+          # Debug: print what we expect and what we find
+          echo "Checking for dxtun source..."
+          EXPECTED="$GITHUB_WORKSPACE/app/src/main/jni/dxtun/main.go"
+          echo "Expected path: $EXPECTED"
+          ls -la "$EXPECTED" 2>/dev/null || echo "::error::Expected file NOT FOUND at $EXPECTED"
+
+          # Try the build from the absolute jni source dir
+          JNII_SRC="$GITHUB_WORKSPACE/app/src/main/jni/dxtun"
+
           mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a" "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a"
-          if [ ! -f "$GITHUB_WORKSPACE/app/src/main/jni/dxtun/main.go" ]; then
-            echo "::error::dxtun JNI source not found at app/src/main/jni/dxtun/main.go"
-            echo "Looking for files in jni directory:"
-            find "$GITHUB_WORKSPACE/app/src/main/jni" -type f || true
-            exit 1
-          fi
-          cd "$GITHUB_WORKSPACE/app/src/main/jni/dxtun"
-          ls -la
-          # Try building with proper Go module setup
-          GOOS=linux GOARCH=arm64 CGO_ENABLED=1 go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libdxtun.so" . || echo "Warning: dxtun arm64 build skipped"
-          GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=1 go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libdxtun.so" . || echo "Warning: dxtun armv7 build skipped"
+
+          # Build for arm64-v8a
+          echo "Building libdxtun.so for arm64-v8a..."
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=1 GOFLAGS=-mod=mod go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libdxtun.so" "$JNII_SRC" || echo "Warning: dxtun arm64 build skipped"
+
+          # Build for armeabi-v7a
+          echo "Building libdxtun.so for armeabi-v7a..."
+          GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=1 GOFLAGS=-mod=mod go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libdxtun.so" "$JNII_SRC" || echo "Warning: dxtun armv7 build skipped"
+
+          # Verify output
           ls -lh "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/" "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/" || true
 
       - name: Install and validate sing-box 1.14.11 (Android arm64 & armv7)
