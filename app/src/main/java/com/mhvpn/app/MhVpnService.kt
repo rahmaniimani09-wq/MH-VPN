@@ -19,7 +19,8 @@ import androidx.core.app.NotificationCompat
 import com.mhvpn.app.tor.OnionHopTProxyService
 import hev.htproxy.TProxyService
 import java.io.File
-import java.time.LocalTimeimport java.util.concurrent.CopyOnWriteArrayList
+import java.time.LocalTime
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
