@@ -4,11 +4,13 @@ plugins {
 }
 
 def publishSignedRelease = System.getenv('PUBLISH_SIGNED_RELEASE') == 'true'
+def signingSkipped = System.getenv('SIGNING_SKIPPED') == 'true'
 def releaseKeystorePath = System.getenv('ANDROID_KEYSTORE_PATH')
 def releaseSigningPassword = System.getenv('ANDROID_SIGNING_PASSWORD')
 def releaseSigningConfigured = releaseKeystorePath != null && !releaseKeystorePath.isBlank() &&
     releaseSigningPassword != null && !releaseSigningPassword.isBlank() && file(releaseKeystorePath).isFile()
-if (publishSignedRelease && !releaseSigningConfigured) {
+// Allow unsigned builds when signing is intentionally skipped (e.g. secret missing on manual dispatch).
+if (publishSignedRelease && !releaseSigningConfigured && !signingSkipped) {
     throw new GradleException('Release publishing requires the encrypted signing bundle and password.')
 }
 

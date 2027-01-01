@@ -241,9 +241,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p /tmp/dxtun
-          if [ ! -d "$GITHUB_WORKSPACE/app/src/main/jni/dxtun" ]; then
-            echo "::error::dxtun JNI source not found"
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a" "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a"
+          if [ ! -f "$GITHUB_WORKSPACE/app/src/main/jni/dxtun/main.go" ]; then
+            echo "::error::dxtun JNI source not found at app/src/main/jni/dxtun/main.go"
             exit 1
           fi
           cd "$GITHUB_WORKSPACE/app/src/main/jni/dxtun"
@@ -332,9 +333,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [[ -z "$ANDROID_SIGNING_PASSWORD" ]]; then
-            echo "::error::ANDROID_SIGNING_PASSWORD is missing."
-            exit 1
+          if [[ -z "${ANDROID_SIGNING_PASSWORD:-}" ]]; then
+            echo "::warning::ANDROID_SIGNING_PASSWORD secret is missing; signing is skipped for this run. APKs will still build and be uploaded unsigned."
+            echo "SIGNING_SKIPPED=true" >> "$GITHUB_ENV"
+            exit 0
           fi
           gh release download v2.1.7 --repo "$GITHUB_REPOSITORY" \
             --pattern 'MH-VPN-signing-keystore.p12.enc' --dir "$RUNNER_TEMP"
@@ -419,7 +421,7 @@ jobs:
                 exit 1
               fi
             done
-            for core in libdnstt.so libarmanvpn.so; do
+            for core in libdnstt.so libarmanvpn.so libdxtun.so; do
               if ! grep -Fxq "lib/$abi/$core" "$APK_FILES"; then
                 echo "::warning::Optional engine $core is missing for $abi."
               fi
